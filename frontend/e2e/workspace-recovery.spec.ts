@@ -73,6 +73,7 @@ for (const [status, label] of [["FAILURE", "Failed"], ["CANCELLED", "Cancelled"]
     });
     await connect(page);
     await page.getByLabel("Upload dataset file").setInputFiles({ name: "orders.csv", mimeType: "text/csv", buffer: Buffer.from("amount\n25\n") });
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
     const card = page.getByRole("article", { name: "Processing status" });
     await expect(card.locator(".processing-badge")).toHaveText(label);
     await expect(card).not.toContainText("100%");

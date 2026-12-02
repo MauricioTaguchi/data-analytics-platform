@@ -70,3 +70,33 @@ test("catalog forms preserve explicit text replacements and reversible column re
   expect(errors).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("catalog-column-removal.png"), fullPage: true });
 });
+
+test("sales case measures the same five orders before removal, after removal and after undo", async ({ page }) => {
+  await page.goto("/?case=sales-replay");
+  const salesCase = page.getByRole("region", { name: "Which sales channel leads?" });
+  const table = salesCase.getByRole("table", { name: "Recorded order value by channel" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(table.getByRole("row", { name: /Known total/ })).toHaveText(/3\.197,80.*3\.197,80/);
+  await expect(salesCase).toContainText(/Retail leads Online by R\$\s*401,80/);
+  await expect(salesCase).toContainText("5 rows · 4 recorded amounts · 1 missing");
+  await salesCase.getByRole("button", { name: "Remove duplicate sale" }).click();
+  await expect(salesCase).toContainText(/Online leads Retail by R\$\s*498,10/);
+  await expect(table.getByRole("row", { name: /Known total/ })).toHaveText(/3\.197,80.*2\.297,90/);
+  await expect(salesCase).toContainText("4 rows · 3 recorded amounts · 1 missing");
+  await expect(salesCase.getByRole("button", { name: "Remove duplicate sale" })).toBeDisabled();
+
+  await openSection(page, "Transformations");
+  await expect(page.locator(".timeline")).toContainText("drop duplicates");
+  await expect(page.locator(".timeline")).toContainText("5 → 4 rows");
+  await openSection(page, "Overview");
+  await salesCase.getByRole("button", { name: "Undo last change" }).click();
+  await expect(salesCase).toContainText(/Retail leads Online by R\$\s*401,80/);
+  await expect(salesCase.getByRole("button", { name: "Undo last change" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "Use sample" }).click();
+  await expect(page.locator(".workspace-footer")).toContainText("6 preview rows");
+  await expect(salesCase).toHaveCount(0);
+  await page.getByRole("button", { name: "Replay sales case" }).click();
+  await expect(salesCase.getByRole("heading")).toBeFocused();
+  await expect(salesCase).toContainText("5 rows · 4 recorded amounts · 1 missing");
+});

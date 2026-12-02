@@ -238,12 +238,12 @@ def import_dataset_task(self, dataset_id: int):
             progress=25,
             stage="validating",
         )
-        dataset_snapshot = SimpleNamespace(stored_path=str(dataset.stored_path))
+        dataset_snapshot = SimpleNamespace(stored_path=str(dataset.stored_path), csv_options=dataset.csv_options)
         manifest = SnapshotService.manifest(db, dataset_id, dataset_snapshot.stored_path)
         manifest_identity = (manifest.sha256, manifest.size_bytes) if manifest else (None, None)
         db.commit()
         dimensions = run_inspection(
-            SnapshotRef(Path(dataset_snapshot.stored_path)), ResourcePolicy.configured(),
+            SnapshotRef.from_dataset(dataset_snapshot), ResourcePolicy.configured(),
             checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
             build_preview_cache=manifest is not None,
             expected_sha256=manifest_identity[0], expected_size_bytes=manifest_identity[1],
@@ -468,10 +468,10 @@ def profile_dataset_task(self, dataset_id: int):
             progress=15,
             stage="reading",
         )
-        dataset_snapshot = SimpleNamespace(stored_path=input_path)
+        dataset_snapshot = SimpleNamespace(stored_path=input_path, csv_options=dataset.csv_options)
         db.commit()
         profile = run_profile(
-            SnapshotRef(Path(dataset_snapshot.stored_path)), ResourcePolicy.configured(),
+            SnapshotRef.from_dataset(dataset_snapshot), ResourcePolicy.configured(),
             checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
         )
         JobService.ensure_result_size(profile, label="Dataset profile")
@@ -616,7 +616,7 @@ def preview_transformation_task(
         if dataset.version != expected_version:
             raise ValueError("Dataset version changed before preview execution.")
         stored_path = str(dataset.stored_path)
-        dataset_snapshot = SimpleNamespace(status=str(dataset.status), stored_path=stored_path)
+        dataset_snapshot = SimpleNamespace(status=str(dataset.status), stored_path=stored_path, csv_options=dataset.csv_options)
         owner_id = int(job.owner_id)
         final_path = storage.root / f"preview-{uuid4().hex}.parquet"
         preview_path = storage.temporary_version_path(final_path)

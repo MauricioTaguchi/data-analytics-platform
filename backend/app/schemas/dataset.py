@@ -1,9 +1,29 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.config import settings
 from app.schemas.validation import bounded_json
 from app.services.operations import EngineName, validate_request_operation
+
+
+class CsvImportOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    delimiter: Literal[",", ";", "\t"] = ","
+    decimal: Literal[".", ","] = "."
+    text_columns: list[str] = Field(default_factory=list)
+
+    @field_validator("text_columns")
+    @classmethod
+    def validate_text_columns(cls, names: list[str]) -> list[str]:
+        if len(names) > settings.MAX_DATASET_COLUMNS:
+            raise ValueError("Too many selected text columns.")
+        if any(not name or len(name) > settings.MAX_DATASET_COLUMN_NAME_CHARS for name in names):
+            raise ValueError("A selected text column name is empty or too long.")
+        if len(names) != len(set(names)):
+            raise ValueError("Each text column may only be selected once.")
+        return sorted(names)
 
 
 class DatasetResponse(BaseModel):
@@ -13,6 +33,7 @@ class DatasetResponse(BaseModel):
     status: str
     row_count: int | None
     column_count: int | None
+    csv_options: CsvImportOptions | None = None
     version: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)

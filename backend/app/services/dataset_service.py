@@ -1,3 +1,4 @@
+import csv
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -127,6 +128,10 @@ class _CapacityGuardedWriter(BufferedRandom):
         written = super().write(data)
         self._high_water_mark = max(self._high_water_mark, self.tell())
         return written
+
+
+def _csv_text(value: str) -> str | None:
+    return value if value else None
 
 
 class DatasetService:
@@ -330,15 +335,28 @@ class DatasetService:
         return suffix
 
     @staticmethod
-    def read_dataframe(path: Path) -> pd.DataFrame:
+    def read_dataframe(path: Path, csv_options: dict | None = None) -> pd.DataFrame:
         suffix = path.suffix.lower()
         row_limit = settings.MAX_DATASET_ROWS
         if suffix == ".csv":
             # Validate the header before allocating rows. nrows bounds parsing
             # while retaining Pandas' whole-column type inference; concatenating
             # independently inferred chunks can silently change mixed columns.
-            DatasetService.validate_dataframe_structure(pd.read_csv(path, nrows=0))
-            dataframe = pd.read_csv(path, nrows=row_limit + 1)
+            options: dict[str, Any] = {}
+            if csv_options:
+                options = {"sep": csv_options["delimiter"], "decimal": csv_options["decimal"]}
+            header = pd.read_csv(path, nrows=0, **options)
+            DatasetService.validate_dataframe_structure(header)
+            if csv_options:
+                names = csv_options["text_columns"]
+                if unknown := set(names) - set(header.columns):
+                    raise ValueError(f"Selected text columns are missing from the CSV: {', '.join(sorted(unknown))}.")
+                # A dtype alone still interprets identifiers such as "NA" as
+                # missing. Only an empty cell is missing in a chosen text column.
+                options["converters"] = {name: _csv_text for name in names}
+            dataframe = pd.read_csv(path, nrows=row_limit + 1, **options)
+            if csv_options and len(dataframe) and not isinstance(dataframe.index, pd.RangeIndex):
+                raise ValueError("A CSV record has more fields than its header. Check the delimiter and quoting.")
         elif suffix in {".xlsx", ".xls"}:
             if suffix == ".xlsx":
                 DatasetService.preflight_binary_dataset(path)
@@ -510,6 +528,35 @@ class DatasetService:
             raise
 
     @classmethod
+    def read_snapshot(cls, dataset: StoredSnapshot) -> pd.DataFrame:
+        snapshot = SnapshotRef.from_dataset(dataset)
+        if snapshot.csv_options is None:
+            return cls.read_dataframe(snapshot.path)
+        return cls.read_dataframe(snapshot.path, snapshot.csv_options)
+
+    @staticmethod
+    def validate_csv_layout(path: Path, options: dict) -> None:
+        """Validate the entire confirmed CSV once before publishing the import.
+
+        Pandas can pad short records or consume extra fields as an implicit index.
+        Both change the meaning of a record without necessarily raising an error.
+        """
+        csv.field_size_limit(max(csv.field_size_limit(), path.stat().st_size))
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as source:
+                records = csv.reader(source, delimiter=options["delimiter"], strict=True)
+                header = next((row for row in records if row), [])
+                if not header or any(not name.strip() for name in header) or len(header) != len(set(header)):
+                    raise ValueError("CSV column names must be nonempty and unique.")
+                for number, row in enumerate((row for row in records if row), start=1):
+                    if number > settings.MAX_DATASET_ROWS:
+                        raise DatasetExpansionLimitError(f"Datasets are limited to {settings.MAX_DATASET_ROWS:,} rows.")
+                    if len(row) != len(header):
+                        raise ValueError(f"Expected {len(header)} fields in CSV record {number + 1}, found {len(row)}.")
+        except csv.Error as exc:
+            raise ValueError(f"Invalid CSV format: {exc}. Check the delimiter and quoting.") from exc
+
+    @classmethod
     def inspect_staged_dataset(
         cls, dataset: StoredSnapshot, *, build_preview_cache: bool = False,
         expected_sha256: str | None = None, expected_size_bytes: int | None = None,
@@ -517,7 +564,10 @@ class DatasetService:
         path = Path(dataset.stored_path)
         identity = cls._verify_preview_source(path, expected_sha256, expected_size_bytes)
         try:
-            dataframe = cls.read_dataframe(path)
+            csv_options = getattr(dataset, "csv_options", None)
+            if path.suffix.lower() == ".csv" and csv_options is not None:
+                cls.validate_csv_layout(path, csv_options)
+            dataframe = cls.read_snapshot(dataset)
         except Exception as exc:
             raise ValueError(f"Could not read the file: {exc}") from exc
         cls.validate_dataframe_structure(dataframe)
@@ -566,9 +616,9 @@ class DatasetService:
             metadata = getattr(dataset, "preview_cache", None)
             if metadata is not None:
                 return run_dataset_preview(
-                    SnapshotRef(Path(dataset.stored_path)), page, page_size, policy, cache_metadata=metadata,
+                    SnapshotRef.from_dataset(dataset), page, page_size, policy, cache_metadata=metadata,
                 )
-            return run_dataset_preview(SnapshotRef(Path(dataset.stored_path)), page, page_size, policy)
+            return run_dataset_preview(SnapshotRef.from_dataset(dataset), page, page_size, policy)
 
     @classmethod
     def _preview_page_in_child(
@@ -642,7 +692,7 @@ class DatasetService:
                     if selected_batches else pd.DataFrame(columns=preview_columns)
                 )
         else:
-            dataframe = cls.read_dataframe(path)
+            dataframe = cls.read_snapshot(dataset)
             total_rows, total_columns = dataframe.shape
             preview_columns = list(dataframe.columns[: settings.TRANSFORMATION_PREVIEW_MAX_COLUMNS])
             page_frame = dataframe.iloc[
@@ -660,7 +710,7 @@ class DatasetService:
 
     @classmethod
     def build_profile(cls, dataset: StoredSnapshot) -> dict:
-        dataframe = cls.read_dataframe(Path(dataset.stored_path))
+        dataframe = cls.read_snapshot(dataset)
         cls.validate_dataframe_structure(dataframe)
         all_numeric_columns = dataframe.select_dtypes(include="number")
         numeric_frame = all_numeric_columns.iloc[
@@ -771,11 +821,11 @@ class DatasetService:
             from app.services.engines.runner import run_preview
 
             return run_preview(
-                SnapshotRef(Path(dataset.stored_path)), plan,
+                SnapshotRef.from_dataset(dataset), plan,
                 ResourcePolicy.configured(quota_remaining_bytes=quota_remaining_bytes), checkpoint,
                 engine_name=selected_engine, output_path=output_path,
             )
-        before = cls.read_dataframe(Path(dataset.stored_path))
+        before = cls.read_snapshot(dataset)
         before_summary = {
             "rows": len(before),
             "columns": len(before.columns),
@@ -785,7 +835,7 @@ class DatasetService:
             del before
             adapter = _child_adapter or select_engine(selected_engine, pandas=PandasEngineAdapter())
             adapter.materialize(
-                SnapshotRef(Path(dataset.stored_path)), plan, output_path,
+                SnapshotRef.from_dataset(dataset), plan, output_path,
                 ResourcePolicy(
                     max_output_bytes=settings.MAX_DATASET_EXPANDED_SIZE_MB * 1024 * 1024,
                     quota_remaining_bytes=(
@@ -990,6 +1040,7 @@ class DatasetService:
                 final_path=final_path, temporary_path=temporary_path,
             )
             reservation_id = reservation.id
+            input_snapshot = SnapshotRef.from_dataset(dataset)
             db.commit()
             input_path = Path(input_path_value)
             input_size = input_path.stat().st_size
@@ -1001,7 +1052,7 @@ class DatasetService:
             db.commit()
             adapter = select_engine(engine_name, pandas=PandasEngineAdapter())
             artifact = adapter.materialize(
-                SnapshotRef(input_path), TransformationPlan(operation, parameters, operation_version), temporary_path,
+                input_snapshot, TransformationPlan(operation, parameters, operation_version), temporary_path,
                 ResourcePolicy(
                     max_output_bytes=settings.MAX_DATASET_EXPANDED_SIZE_MB * 1024 * 1024,
                     quota_remaining_bytes=quota_remaining,

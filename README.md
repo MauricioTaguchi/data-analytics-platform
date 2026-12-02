@@ -46,7 +46,7 @@ pnpm dev
 
 Open `http://localhost:5173`. Try a transformation, inspect its lineage, and undo it before exploring dashboards and reports.
 
-For a five-row sales example, see [Which channel led after a duplicate sale was removed?](docs/SALES_REPLAY_CASE.md). The walkthrough uses an uploadable CSV to distinguish a replayed record from a legitimate repeat purchase.
+For a five-row sales example, [replay the case in the public demo](https://mauriciotaguchi.com.br/demos/dataflow/?case=sales-replay). Compare the channel totals, remove the duplicate order, and undo the change. The [case walkthrough and source CSV](docs/SALES_REPLAY_CASE.md) explain which repeat purchase to keep.
 
 ### Run the complete platform
 

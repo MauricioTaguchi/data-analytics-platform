@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.services.storage_service import storage
 
@@ -155,7 +155,7 @@ class ReportService:
         story.extend([table, Spacer(1, 18), Paragraph("Column quality", styles["Heading2"])])
 
         rows = [["Column", "Type", "% Missing", "Unique", "Outliers"]]
-        for item in profile["columns"][:25]:
+        for item in profile["columns"]:
             rows.append(
                 [
                     Paragraph(escape_pdf_text(item["name"]), styles["BodyText"]),
@@ -165,7 +165,12 @@ class ReportService:
                     item.get("outlier_count", 0),
                 ]
             )
-        column_table = Table(rows, repeatRows=1)
+        column_table = LongTable(
+            rows,
+            colWidths=["41%", "23%", "14%", "11%", "11%"],
+            repeatRows=1,
+            splitInRow=1,
+        )
         column_table.setStyle(
             TableStyle(
                 [
@@ -176,7 +181,7 @@ class ReportService:
             )
         )
         story.extend([column_table, Spacer(1, 18), Paragraph("Recommendations", styles["Heading2"])])
-        for suggestion in profile.get("suggestions", [])[:50]:
+        for suggestion in profile.get("suggestions", []):
             story.append(Paragraph(f"- {escape_pdf_text(suggestion)}", styles["BodyText"]))
 
         document.build(story)

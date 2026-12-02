@@ -90,6 +90,8 @@ class DashboardService:
         )}
         identity = [owner_id, chart.dataset_id, version, str(path.resolve()),
                     stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, definition]
+        if path.suffix.lower() == ".csv" and getattr(dataset, "csv_options", None):
+            identity.append(dataset.csv_options)
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
     @classmethod
@@ -114,7 +116,7 @@ class DashboardService:
                     frame = pd.read_parquet(path, columns=columns)
                     result = cls._build_pandas_chart(frame, chart)
             else:
-                frame = DatasetService.read_dataframe(path)
+                frame = DatasetService.read_dataframe(path, getattr(dataset, "csv_options", None))
                 result = cls._build_pandas_chart(frame, chart)
         normalized: dict = json_value(result)
         if key:

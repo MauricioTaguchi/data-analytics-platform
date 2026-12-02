@@ -132,10 +132,17 @@ export function useTransformations(dataset: Dataset | null, rows: DataRow[], set
       assertCurrent(datasetId, requestedGeneration);
       await refresh(); await loadHistory(); assertCurrent(datasetId, requestedGeneration); setPreview(null); return;
     }
-    const nextRows = applyLocalParameters(rows, definition!.operation, payload);
+    applyDemoOperation(definition!.operation, payload);
+  }
+
+  function applyDemoOperation(operationName: string, payload: Record<string, unknown>) {
+    if (dataset || live) throw new Error("This operation requires a local sample.");
+    const demoOperation = DEMO_OPERATIONS.find((item) => item.operation === operationName);
+    if (!demoOperation) throw new Error("This operation requires the live API.");
+    const nextRows = applyLocalParameters(rows, demoOperation.operation, payload);
     setLocalSnapshots((items) => [...items, rows.map((row) => ({ ...row }))]);
     setHistory((items) => [{
-      id: Date.now(), operation: definition!.operation, operation_version: definition!.semantic_version, parameters: payload, status: "completed",
+      id: Date.now(), operation: demoOperation.operation, operation_version: demoOperation.semantic_version, parameters: payload, status: "completed",
       task_id: null, expected_version: items.length + 1, before_rows: rows.length, after_rows: nextRows.length,
       before_columns: columns.length, after_columns: Object.keys(nextRows[0] || {}).length, undone_at: null,
       created_at: new Date().toISOString(),
@@ -183,5 +190,5 @@ export function useTransformations(dataset: Dataset | null, rows: DataRow[], set
     setLocalSnapshots([]);
   }, [undoCoordinator]);
 
-  return { operation: definition?.operation || operation, setOperation: changeOperation, draft, setDraft: (next: typeof draft) => { setDraft(next); setPreview(null); }, engine: selectedEngine, setEngine: (next: string) => { setEngine(next); setPreview(null); }, catalog, catalogError, retryCatalog: () => setCatalogAttempt((attempt) => attempt + 1), preview, history, historyLoading, historyError, localSnapshots, previewOperation, applyOperation, undo, undoNeedsRecovery, loadHistory, reset };
+  return { operation: definition?.operation || operation, setOperation: changeOperation, draft, setDraft: (next: typeof draft) => { setDraft(next); setPreview(null); }, engine: selectedEngine, setEngine: (next: string) => { setEngine(next); setPreview(null); }, catalog, catalogError, retryCatalog: () => setCatalogAttempt((attempt) => attempt + 1), preview, history, historyLoading, historyError, localSnapshots, previewOperation, applyOperation, applyDemoOperation, undo, undoNeedsRecovery, loadHistory, reset };
 }

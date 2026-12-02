@@ -196,7 +196,7 @@ def run_native(
             raise EngineCapabilityError("This operation requires the pandas engine.")
     with _managed_spill_directory(output_path) as directory:
         response = _run_job({
-            "kind": "transform", "engine": engine, "input_path": str(snapshot.path.resolve()),
+            "kind": "transform", "engine": engine, "input_path": str(snapshot.path.resolve()), "csv_options": snapshot.csv_options,
             "output_path": str(output_path.resolve()), "operation": plan.operation,
             "operation_version": plan.operation_version, "parameters": dict(plan.parameters),
         }, policy, directory, checkpoint, output_path=output_path)
@@ -207,7 +207,7 @@ def run_native(
 def _run_metadata(kind: str, snapshot: SnapshotRef, policy: ResourcePolicy, checkpoint, **parameters) -> dict:
     with tempfile.TemporaryDirectory(prefix="dataflow-execution-") as directory:
         return _run_job({
-            "kind": kind, "input_path": str(snapshot.path.resolve()), **parameters,
+            "kind": kind, "input_path": str(snapshot.path.resolve()), "csv_options": snapshot.csv_options, **parameters,
         }, policy, Path(directory), checkpoint)
 
 
@@ -251,7 +251,7 @@ def run_preview(
     validate_paths(snapshot.path, output_path)
     with _managed_spill_directory(output_path) as directory:
         return _run_job({
-            "kind": "preview", "input_path": str(snapshot.path.resolve()),
+            "kind": "preview", "input_path": str(snapshot.path.resolve()), "csv_options": snapshot.csv_options,
             "output_path": str(output_path.resolve()), "engine": engine_name,
             "operation": plan.operation, "operation_version": plan.operation_version,
             "parameters": dict(plan.parameters),
@@ -270,7 +270,7 @@ def _materialize_in_child(engine, snapshot, plan, output_path, spill_path, polic
         from .pandas_adapter import PandasEngineAdapter
 
         adapter = PandasEngineAdapter(
-            read=DatasetService.read_dataframe, transform=DatasetService.apply_operation,
+            read=lambda path: DatasetService.read_dataframe(path, snapshot.csv_options), transform=DatasetService.apply_operation,
             validate=DatasetService.validate_dataframe_structure, write=DatasetService.write_dataframe_limited,
         )
         return adapter.materialize(snapshot, plan, output_path, policy)
@@ -293,7 +293,7 @@ def _child_dispatch(payload: dict, policy: ResourcePolicy) -> dict:
     settings.MAX_DATASET_ROWS = policy.max_rows
     settings.MAX_DATASET_COLUMNS = policy.max_columns
     settings.MAX_DATASET_COLUMN_NAME_CHARS = policy.max_column_name_chars
-    snapshot = SnapshotRef(Path(payload["input_path"]))
+    snapshot = SnapshotRef(Path(payload["input_path"]), payload.get("csv_options"))
     kind = payload["kind"]
     if kind == "dataset_preview" and payload.get("cache_metadata") is not None:
         from app.services.preview_cache_service import PreviewCacheService
@@ -306,11 +306,11 @@ def _child_dispatch(payload: dict, policy: ResourcePolicy) -> dict:
     if kind == "quality":
         from app.services.quality_service import evaluate_quality
 
-        return evaluate_quality(snapshot.path, payload["rules"])
+        return evaluate_quality(snapshot.path, payload["rules"], snapshot.csv_options)
     if kind in {"profile", "inspection", "preview", "dataset_preview"}:
         from app.services.dataset_service import DatasetService
 
-        source = SimpleNamespace(stored_path=str(snapshot.path), status="ready")
+        source = SimpleNamespace(stored_path=str(snapshot.path), status="ready", csv_options=snapshot.csv_options)
         if kind == "profile":
             from app.services.snapshot_service import SnapshotService
 

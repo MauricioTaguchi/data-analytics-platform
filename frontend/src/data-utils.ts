@@ -61,9 +61,11 @@ export function exportCsvText(rows: DataRow[], columns: string[]): string {
   return `${[columns.map(quote).join(","), ...rows.map((row) => columns.map((column) => encode(row[column])).join(","))].join("\r\n")}\r\n`;
 }
 
+export type CsvImportOptions = { delimiter: "," | ";" | "\t"; decimal: "." | ","; text_columns: string[] };
+export type CsvSample = { text: string; truncated: boolean };
 type CsvField = { text: string; quoted: boolean };
 
-export function parseCsvText(text: string): DataRow[] {
+function csvRecords(text: string, delimiter: string, preview: boolean, truncated: boolean, preserveSpaces: boolean) {
   const source = text.replace(/^\uFEFF/, "");
   const records: CsvField[][] = [];
   let record: CsvField[] = [];
@@ -72,14 +74,14 @@ export function parseCsvText(text: string): DataRow[] {
   let wasQuoted = false;
   let closedQuote = false;
   const finishField = () => {
-    record.push({ text: wasQuoted ? field : field.trim(), quoted: wasQuoted });
+    record.push({ text: wasQuoted || preserveSpaces ? field : field.trim(), quoted: wasQuoted });
     field = "";
     wasQuoted = false;
     closedQuote = false;
   };
   const finishRecord = (lineBreak = false) => {
     const hasContent = record.length > 0 || field.trim() !== "" || wasQuoted
-      || (lineBreak && records[0]?.length === 1);
+      || (!preserveSpaces && lineBreak && records[0]?.length === 1);
     finishField();
     if (hasContent) records.push(record);
     record = [];
@@ -95,10 +97,11 @@ export function parseCsvText(text: string): DataRow[] {
     } else if (character === '"' && field === "" && !closedQuote) {
       quoted = true;
       wasQuoted = true;
-    } else if (character === "," && !quoted) finishField();
+    } else if (character === delimiter && !quoted) finishField();
     else if ((character === "\n" || character === "\r") && !quoted) {
       if (character === "\r" && nextCharacter === "\n") index += 1;
       finishRecord(true);
+      if (preview && records.length >= 9) break;
     } else {
       if (closedQuote || (character === '"' && !quoted)) {
         throw new Error("Invalid CSV quoting. Use double quotes around fields and double any quotes inside them.");
@@ -106,10 +109,13 @@ export function parseCsvText(text: string): DataRow[] {
       field += character;
     }
   }
-  if (quoted) throw new Error("Invalid CSV quoting. A quoted field was not closed.");
-  finishRecord();
+  // A bounded sample can end inside a field. Only complete records count.
+  if (!truncated && !(preview && records.length >= 9)) {
+    if (quoted) throw new Error("Invalid CSV quoting. A quoted field was not closed.");
+    finishRecord();
+  }
   const [header, ...rows] = records;
-  if (!header?.length || rows.length === 0) throw new Error("The CSV file does not contain any data rows.");
+  if (!header?.length || (!rows.length && !preserveSpaces)) throw new Error("The CSV file does not contain any data rows.");
   const columns = header.map((cell) => cell.text);
   if (columns.some((column) => column.trim() === "") || new Set(columns).size !== columns.length) {
     throw new Error("CSV column names must be nonempty and unique.");
@@ -117,10 +123,79 @@ export function parseCsvText(text: string): DataRow[] {
   for (const [index, values] of rows.entries()) {
     if (values.length !== columns.length) throw new Error(`CSV row ${index + 2} has ${values.length} fields; expected ${columns.length}.`);
   }
+  return { columns, rows };
+}
+
+export function parseCsvText(text: string, options?: CsvImportOptions): DataRow[] {
+  if (options) return parseCsvImport(text, options).rows;
+  const { columns, rows } = csvRecords(text, ",", false, false, false);
   return rows.slice(0, 100).map((values) => Object.fromEntries(columns.map((column, index) => {
     const cell = values[index];
     const value = cell.quoted ? cell.text : cell.text === "" ? null
       : cell.text === "true" ? true : cell.text === "false" ? false : coerceValue(cell.text);
     return [column, value];
   })));
+}
+
+const decimalPatterns = {
+  ".": /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/,
+  ",": /^[+-]?(?:\d+(?:,\d*)?|,\d+)(?:[eE][+-]?\d+)?$/,
+};
+
+// Standard pandas CSV missing markers. A text-column override preserves all nonempty literals.
+const csvMissingValues = new Set(["", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+  "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null"]);
+
+function interpretedRows(columns: string[], rows: CsvField[][], options: CsvImportOptions): DataRow[] {
+  const asText = new Set(options.text_columns);
+  const types = columns.map((column, index) => {
+    if (asText.has(column)) return "text";
+    const populated = rows.map((row) => row[index].text).filter((value) => !csvMissingValues.has(value)).map((value) => value.trim());
+    if (populated.length && populated.every((value) => /^(true|false)$/i.test(value))) return "boolean";
+    if (populated.every((value) => decimalPatterns[options.decimal].test(value)
+      && Number.isFinite(Number(value.replace(options.decimal, "."))))) return "number";
+    return "text";
+  });
+  return rows.slice(0, 100).map((row) => Object.fromEntries(columns.map((column, index) => {
+    const value = row[index].text;
+    if (value === "" || (!asText.has(column) && csvMissingValues.has(value))) return [column, null];
+    if (types[index] === "boolean") return [column, value.trim().toLowerCase() === "true"];
+    if (types[index] === "number" && value.trim()) return [column, Number(value.trim().replace(options.decimal, "."))];
+    return [column, value];
+  })));
+}
+
+export function suggestCsvOptions(sample: CsvSample): CsvImportOptions {
+  let best: ReturnType<typeof csvRecords> | undefined;
+  let delimiter: CsvImportOptions["delimiter"] = ",";
+  for (const candidate of [",", ";", "\t"] as const) {
+    try {
+      const parsed = csvRecords(sample.text, candidate, true, sample.truncated, true);
+      if (!best || parsed.columns.length > best.columns.length) {
+        best = parsed;
+        delimiter = candidate;
+      }
+    } catch {
+      // Another delimiter may produce a consistent header and rows.
+    }
+  }
+  const { columns, rows } = best ?? { columns: [], rows: [] };
+  const cells = rows.flat().map((cell) => cell.text.trim());
+  const commaDecimals = cells.some((value) => value.includes(",") && decimalPatterns[","].test(value));
+  const pointDecimals = cells.some((value) => value.includes(".") && decimalPatterns["."].test(value));
+  const text_columns = columns.filter((_, index) => rows.some((row) => {
+    const value = row[index].text.trim();
+    return /^[+-]?0\d+$/.test(value) || (/^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)));
+  }));
+  return { delimiter, decimal: commaDecimals && !pointDecimals ? "," : ".", text_columns };
+}
+
+export function parseCsvImport(text: string, options: CsvImportOptions) {
+  const { columns, rows } = csvRecords(text, options.delimiter, false, false, true);
+  return { columns, rows: interpretedRows(columns, rows, options) };
+}
+
+export function previewCsvSample(sample: CsvSample, options: CsvImportOptions) {
+  const { columns, rows } = csvRecords(sample.text, options.delimiter, true, sample.truncated, true);
+  return { columns, rows: interpretedRows(columns, rows, options) };
 }
