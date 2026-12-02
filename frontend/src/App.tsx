@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { checkApiHealth, describeApiError, downloadDataset, type AuthenticationInput } from "./api-client";
-import { exportCsvText } from "./data-utils";
+import { exportCsvText, type CsvImportOptions } from "./data-utils";
 import { processingState } from "./processing-state";
 import { deleteSavedResource, type DeletionTarget } from "./lifecycle-api";
+import { CsvImportDialog } from "./components/CsvImportDialog";
 import { DeleteResourceDialog } from "./components/DeleteResourceDialog";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import type { AccountMode } from "./account-utils";
@@ -59,6 +60,7 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
   const [mobileNav, setMobileNav] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(initialResetToken !== null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [connectionOptions, setConnectionOptions] = useState<{ mode: AccountMode; email?: string; token?: string }>({ mode: initialResetToken !== null ? "reset" : "login", token: initialResetToken ?? undefined });
   const [tourStep, setTourStep] = useState<number | null>(initialResetToken !== null ? null : 0);
@@ -261,12 +263,14 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
     } catch (error) { setNotice(describeApiError(error)); } finally { setBusy(false); }
   }
 
-  async function upload(file?: File) {
+  async function upload(file?: File, options?: CsvImportOptions) {
     if (!file) return;
+    if (!options && file.name.toLowerCase().endsWith(".csv")) { setCsvFile(file); return; }
+    setCsvFile(null);
     if (auth.live && !auth.project) { setNotice("Create a project before uploading a dataset."); return; }
     setBusy(true); jobs.reset(); transformations.reset(); setNotice("Uploading and validating the dataset…");
     try {
-      const result = await workspace.upload(file, auth.project?.id || null, jobs.track);
+      const result = await workspace.upload(file, auth.project?.id || null, jobs.track, options);
       setNotice(result.mode === "live" ? "Your dataset is saved and ready to explore." : "CSV preview loaded. Sign in to save and process the full dataset.");
       setActiveSection("datasets");
     } catch (error) { setNotice(describeApiError(error)); } finally { setBusy(false); }
@@ -330,6 +334,7 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
     </main>
     {connectionOpen ? <ConnectionPanel busy={auth.busy} initialMode={connectionOptions.mode} initialEmail={connectionOptions.email} resetToken={connectionOptions.token} onClose={() => { setConnectionOpen(false); setConnectionOptions({ mode: "login" }); if (auth.live) accountButton.current?.focus(); }} onSubmit={connect} onPasswordReset={passwordResetComplete} /> : null}
     {accountOpen && auth.live ? <AccountPanel busy={combinedBusy} onClose={() => setAccountOpen(false)} onSignOut={disconnect} onResetPassword={(email) => openSignIn("forgot", email)} onDeleteAccount={(profile) => { setAccountOpen(false); setDeletionTarget({ scope: "account", name: profile.email }); }} /> : null}
+    {csvFile ? <CsvImportDialog file={csvFile} onClose={() => setCsvFile(null)} onConfirm={(options) => void upload(csvFile, options)} /> : null}
     {deletionTarget ? <DeleteResourceDialog target={deletionTarget} onClose={closeDeletion} onDelete={deleteResource} /> : null}
     {tourStep !== null ? <div className="tour-backdrop" role="presentation"><section ref={tourDialog} tabIndex={-1} className="tour-dialog" role="dialog" aria-modal="true" aria-labelledby="tour-title"><span className="tour-progress">{tourStep + 1} of {TOUR_STEPS.length}</span><h2 id="tour-title">{TOUR_STEPS[tourStep].title}</h2><p>{TOUR_STEPS[tourStep].body}</p><div className="tour-dots" aria-hidden="true">{TOUR_STEPS.map((_, index) => <span key={index} className={index === tourStep ? "active" : ""} />)}</div><div className="button-row"><button className="secondary" onClick={() => setTourStep(null)}>Skip tour</button><button className="primary" data-dialog-initial-focus="true" onClick={() => setTourStep(tourStep === TOUR_STEPS.length - 1 ? null : tourStep + 1)}>{tourStep === TOUR_STEPS.length - 1 ? "Explore DataFlow" : "Next"}</button></div></section></div> : null}
   </div>;
