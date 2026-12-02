@@ -141,6 +141,7 @@ class ReportService:
             ["Columns", summary["columns"]],
             ["Duplicates", summary["duplicate_rows"]],
             ["Missing data", f"{summary['missing_percentage']}%"],
+            ["Infinite values in numeric columns", summary.get("non_finite_cells", "Not recorded")],
         ]
         table = Table(summary_table)
         table.setStyle(
@@ -154,7 +155,12 @@ class ReportService:
         )
         story.extend([table, Spacer(1, 18), Paragraph("Column quality", styles["Heading2"])])
 
-        rows = [["Column", "Type", "% Missing", "Unique", "Outliers"]]
+        story.append(Paragraph(
+            "The Infinite column counts positive and negative infinity in numeric fields. Missing cells are reported separately. "
+            "Outliers are evaluated on finite numeric values. A dash indicates an unavailable measure.",
+            styles["Normal"],
+        ))
+        rows = [["Column", "Type", "% Missing", "Unique", "Infinite", "Outliers"]]
         for item in profile["columns"]:
             rows.append(
                 [
@@ -162,12 +168,13 @@ class ReportService:
                     Paragraph(escape_pdf_text(item["dtype"]), styles["BodyText"]),
                     item["missing_percentage"],
                     item["unique_count"],
-                    item.get("outlier_count", 0),
+                    item.get("non_finite_count", "—"),
+                    item.get("outlier_count", "—") if item.get("finite_count") != 0 else "—",
                 ]
             )
         column_table = LongTable(
             rows,
-            colWidths=["41%", "23%", "14%", "11%", "11%"],
+            colWidths=["35%", "19%", "13%", "11%", "11%", "11%"],
             repeatRows=1,
             splitInRow=1,
         )

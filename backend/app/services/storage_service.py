@@ -1,3 +1,4 @@
+import codecs
 import os
 from pathlib import Path
 from shutil import disk_usage
@@ -55,6 +56,7 @@ class LocalStorage:
         temporary_path = self.root / f".{identifier}{suffix}.part"
         final_path = self.root / f"{identifier}{suffix}"
         total_bytes = 0
+        csv_decoder = codecs.getincrementaldecoder("utf-8")() if suffix == ".csv" else None
 
         try:
             self.root.mkdir(parents=True, exist_ok=True)
@@ -64,17 +66,25 @@ class LocalStorage:
                     total_bytes += len(chunk)
                     if total_bytes > max_bytes:
                         raise UploadSizeLimitError("File exceeds the allowed size limit.")
+                    if csv_decoder is not None:
+                        if b"\x00" in chunk:
+                            raise ValueError("CSV files cannot contain null bytes. Save the file as UTF-8 and remove any NUL characters.")
+                        csv_decoder.decode(chunk)
                     # This is admission control, not a filesystem reservation;
                     # rechecking for every chunk narrows the concurrent-write race.
                     self.ensure_capacity(len(chunk))
                     destination.write(chunk)
+            if csv_decoder is not None:
+                csv_decoder.decode(b"", final=True)
             if total_bytes == 0:
                 raise ValueError("The uploaded file is empty.")
             self.commit_temporary(temporary_path, final_path)
             return final_path, total_bytes
-        except Exception:
+        except Exception as exc:
             temporary_path.unlink(missing_ok=True)
             final_path.unlink(missing_ok=True)
+            if isinstance(exc, UnicodeDecodeError):
+                raise ValueError("Invalid CSV encoding. Save the file as UTF-8 and try again.") from exc
             raise
         finally:
             await file.close()

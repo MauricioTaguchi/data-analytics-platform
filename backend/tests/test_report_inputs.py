@@ -257,12 +257,45 @@ def test_pdf_paginates_all_column_findings_and_recommendations(tmp_path):
     quality_text = "\n".join(pages).split("Column quality", 1)[1].split("Recommendations", 1)[0]
     evidence_rows = [line.split() for line in quality_text.splitlines() if line.startswith("field_")]
     assert [row[0] for row in evidence_rows] == names
-    assert evidence_rows[25] == ["field_26", "float64", "10.0", "9", "0"]
+    assert evidence_rows[25] == ["field_26", "float64", "10.0", "9", "0", "0"]
     table_pages = [page for page in pages if any(line.startswith("field_") for line in page.splitlines())]
     assert len(table_pages) > 1
-    assert all("Column Type % Missing Unique Outliers" in page for page in table_pages)
+    assert all("Column Type % Missing Unique Infinite Outliers" in page for page in table_pages)
     report_text = " ".join(" ".join(pages).split())
     assert all(suggestion in report_text for suggestion in dataset.profile_json["suggestions"])
+
+
+def test_pdf_distinguishes_infinite_missing_and_unassessed_values(tmp_path):
+    source = tmp_path / "orders.csv"
+    source.write_text("order,amount,rate\nA,10,inf\nB,inf,-inf\nC,-inf,inf\nD,20,-inf\nE,,inf\n")
+    dataset = SimpleNamespace(stored_path=str(source), original_filename=source.name)
+    dataset.profile_json = DatasetService.build_profile(dataset)
+    output = tmp_path / "orders.pdf"
+    ReportService.generate_pdf(SimpleNamespace(name="Sales"), dataset, output)
+
+    text = " ".join(" ".join(page.extract_text() for page in PdfReader(output).pages).split())
+    assert "Missing data 6.67%" in text
+    assert "Infinite values in numeric columns 7" in text
+    assert "order object 0.0 5 — —" in text
+    assert "amount float64 20.0 4 2 0" in text
+    assert "rate float64 0.0 2 5 —" in text
+    assert "Review infinite values in numeric columns" in text
+
+
+def test_pdf_marks_unrecorded_legacy_numeric_evidence(tmp_path):
+    dataset = SimpleNamespace(
+        original_filename="legacy.csv",
+        profile_json={
+            "summary": {"rows": 1, "columns": 1, "duplicate_rows": 0, "missing_percentage": 0.0},
+            "columns": [{"name": "amount", "dtype": "float64", "missing_percentage": 0.0, "unique_count": 1}],
+        },
+    )
+    output = tmp_path / "legacy.pdf"
+    ReportService.generate_pdf(SimpleNamespace(name="Sales"), dataset, output)
+
+    text = " ".join(PdfReader(output).pages[0].extract_text().split())
+    assert "Infinite values in numeric columns Not recorded" in text
+    assert "amount float64 0.0 1 — —" in text
 
 
 def test_report_migration_preserves_unknown_legacy_provenance(tmp_path):

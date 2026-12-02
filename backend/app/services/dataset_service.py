@@ -756,6 +756,7 @@ class DatasetService:
         except TypeError:
             duplicate_rows = int(dataframe.map(cls._comparison_value).duplicated().sum())
         missing_cells = int(dataframe.isna().sum().sum())
+        non_finite_cells = sum(item.get("non_finite_count", 0) for item in columns)
         quality_score = max(
             0,
             round(
@@ -769,6 +770,8 @@ class DatasetService:
             for item in columns
             if item["missing_percentage"] > 20
         ]
+        if non_finite_cells:
+            suggestions.append("Review infinite values in numeric columns before using their statistics.")
         correlations = (
             numeric_frame.corr(numeric_only=True)
             .round(4)
@@ -786,6 +789,7 @@ class DatasetService:
                 "columns": int(dataframe.shape[1]),
                 "duplicate_rows": duplicate_rows,
                 "missing_cells": missing_cells,
+                "non_finite_cells": non_finite_cells,
                 "missing_percentage": round(missing_cells / total_cells * 100, 2),
                 "quality_score": quality_score,
             },

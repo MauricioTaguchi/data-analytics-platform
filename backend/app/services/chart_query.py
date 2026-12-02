@@ -94,10 +94,6 @@ def pie_result(labels, values):
     return bounded_result(labels, values, total_count=total, grouped_count=grouped)
 
 
-def quote_identifier(value: str) -> str:
-    return '"' + value.replace('"', '""') + '"'
-
-
 def json_value(value):
     if isinstance(value, dict):
         return {str(k): json_value(v) for k, v in value.items()}
@@ -271,9 +267,14 @@ def query_parquet(path: Path, chart) -> dict | None:
         or nullable_integer_label
     ):
         return None
+    # DuckDB resolves even quoted identifiers case-insensitively and can rename
+    # incoming columns (e.g. Sales, sales, sales_1). Bind by Parquet position
+    # so every requested name still selects its exact source field.
+    sql_columns = {name: f"field_{index}" for index, name in enumerate(schema.names)}
+    table_reference = f"snapshot AS input_fields({', '.join(sql_columns.values())})"
     predicates, parameters = [], []
     for column, operator, value in normalized:
-        identifier = quote_identifier(column)
+        identifier = sql_columns[column]
         if kinds[column] == "number":
             identifier = f"CASE WHEN isnan({identifier}) THEN NULL ELSE {identifier} END"
         if value is None:
@@ -286,16 +287,16 @@ def query_parquet(path: Path, chart) -> dict | None:
     with bounded_connection() as connection:
         # The path comes from an authorized dataset, not interpolated user SQL.
         connection.read_parquet(str(path), hive_partitioning=False).create_view("snapshot")
-        source = "snapshot" + where
+        source = table_reference + where
         if chart.chart_type == "table":
             total = connection.execute(f"SELECT COUNT(*) FROM {source}", parameters).fetchone()[0]
             rows = connection.execute(f"SELECT * FROM {source} LIMIT 100", parameters).fetchall()
             return metric_result(bounded_result([], [], total_count=total, rows=[json_value(dict(zip(schema.names, row, strict=True))) for row in rows]), chart, total, total)
-        x = quote_identifier(chart.x_column) if chart.x_column else None
+        x = sql_columns.get(chart.x_column)
         if x and kinds[chart.x_column] == "number":
             x = f"CASE WHEN isnan({x}) THEN NULL ELSE {x} END"
         if chart.chart_type == "scatter":
-            y = quote_identifier(chart.y_column)
+            y = sql_columns[chart.y_column]
             valid = f"isfinite(TRY_CAST({x} AS DOUBLE)) AND isfinite(TRY_CAST({y} AS DOUBLE))"
             total, valid_count = connection.execute(
                 f"SELECT COUNT(*), COUNT(*) FILTER (WHERE {valid}) FROM {source}", parameters,
@@ -319,7 +320,7 @@ def query_parquet(path: Path, chart) -> dict | None:
             counts = connection.execute(f"SELECT {', '.join(expressions)} FROM {source}", parameters).fetchone()
             return metric_result({"labels": [str(label) for label in cuts.cat.categories], "values": list(counts), "rows": []}, chart, source_total, valid_count)
         column = chart.y_column or chart.x_column
-        value = quote_identifier(column)
+        value = sql_columns[column]
         if kinds[column] == "boolean":
             value = f"CAST({value} AS INTEGER)"
         # Pandas ignores NaN in reductions even when a writer stored IEEE NaN.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLocalOperation, buildApiParameters, calculateQuality, exportCsvText, parseCsvText, parseCsvImport, previewCsvSample, suggestCsvOptions } from "./data-utils";
+import { applyLocalOperation, buildApiParameters, calculateQuality, exportCsvText, parseCsvText, parseCsvImport, previewCsvSample, readCsvFile, suggestCsvOptions } from "./data-utils";
 
 const rows = [
   { order_id: 1, total: 10 },
@@ -168,5 +168,22 @@ describe("CSV import settings", () => {
     const sample = { text: "id,note\n9007199254740993,ok", truncated: false };
     expect(suggestCsvOptions(sample).text_columns).toEqual(["id"]);
     expect(() => previewCsvSample({ ...sample, text: sample.text + "\n1,2,3" }, suggestCsvOptions(sample))).toThrow("3 fields; expected 2");
+  });
+});
+
+describe("CSV byte decoding", () => {
+  it("preserves accents across preview boundaries and strips the UTF-8 BOM", async () => {
+    const file = new Blob(["\uFEFFSão"]);
+    await expect(readCsvFile(file, 5)).resolves.toEqual({ text: "S", truncated: true });
+    await expect(readCsvFile(file)).resolves.toEqual({ text: "São", truncated: false });
+  });
+
+  it("rejects null bytes and invalid or incomplete UTF-8, including after the sample", async () => {
+    const badId = new Blob(["loja\nCentro\u0000A\nCentro\u0000B"]);
+    await expect(readCsvFile(badId)).rejects.toThrow("null bytes");
+    const file = new Blob(["loja\nSão Paulo\n", new Uint8Array([0xc3])]);
+    await expect(readCsvFile(file, 5)).resolves.toEqual({ text: "loja\n", truncated: true });
+    await expect(readCsvFile(file)).rejects.toThrow("UTF-8");
+    await expect(readCsvFile(new Blob([new Uint8Array([0xff, 0xfe])]))).rejects.toThrow("UTF-8");
   });
 });

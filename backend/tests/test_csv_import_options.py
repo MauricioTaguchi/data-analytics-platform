@@ -1,12 +1,15 @@
+import asyncio
 from io import BytesIO
 from types import SimpleNamespace
 import json
 from uuid import uuid4
 
+from fastapi import UploadFile
 import pandas as pd
 import pytest
 
 from app.services.dataset_service import DatasetService
+from app.services.storage_service import LocalStorage, storage
 from tests.conftest import wait_for_job
 
 
@@ -72,3 +75,35 @@ def test_csv_options_rejected_for_invalid_dialect_or_other_formats(client, auth_
         result = client.post(endpoint, files={"file": (filename, b"data", mime)},
                              data={"csv_options": raw}, headers=auth_headers)
         assert result.status_code == 422
+
+
+@pytest.mark.parametrize(("invalid_bytes", "message"), [
+    (b"Centro\x00A;19,90\nCentro\x00B;10,25\n", "null bytes"),
+    (b"Olinda;19,90\nS\xe3o Paulo;10,25\n", "UTF-8"),
+    (b"Recife;19,90\nA;10,25\xc3", "UTF-8"),
+])
+def test_invalid_csv_bytes_are_rejected_before_creating_dataset(
+    client, auth_headers, monkeypatch, tmp_path, invalid_bytes, message,
+):
+    monkeypatch.setattr(storage, "root", tmp_path)
+    project = client.post("/api/v1/projects", json={"name": "Lojas"}, headers=auth_headers).json()
+    url = f"/api/v1/datasets/project/{project['id']}"
+    response = client.post(
+        url,
+        headers=auth_headers,
+        data={"csv_options": json.dumps(OPTIONS)},
+        files={"file": ("lojas.csv", b"loja;valor\n" + invalid_bytes, "text/csv")},
+    )
+    assert response.status_code == 400, response.text
+    assert message in response.json()["detail"]
+    assert client.get(url, headers=auth_headers).json() == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_streamed_csv_preserves_utf8_across_single_byte_chunks(tmp_path):
+    payload = "cidade\nSão Paulo\nBrasília\n".encode("utf-8-sig")
+    path, size = asyncio.run(LocalStorage(str(tmp_path)).stage_upload(
+        UploadFile(file=BytesIO(payload), filename="lojas.csv"), ".csv", len(payload), 1,
+    ))
+    assert size == len(payload)
+    assert path.read_bytes() == payload
