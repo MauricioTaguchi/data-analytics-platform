@@ -2,7 +2,6 @@ import json
 from collections import OrderedDict
 from threading import Lock
 from time import monotonic
-from typing import cast
 
 from redis import ConnectionPool, Redis
 from redis.backoff import NoBackoff
@@ -52,7 +51,7 @@ class CacheService:
     @classmethod
     def get_json(cls, key: str):
         try:
-            value = cast(str | bytes | None, redis_client.get(key))
+            value = redis_client.get(key)
         except Exception as exc:
             _require_fallback_allowed(exc)
             with _fallback_lock:
