@@ -11,6 +11,7 @@ import type { AccountMode } from "./account-utils";
 import { AccountPanel } from "./components/AccountPanel";
 import { ConnectionPanel } from "./components/ConnectionPanel";
 import { DashboardWorkspace } from "./components/DashboardWorkspace";
+import { BrazilRetailCase } from "./components/BrazilRetailCase";
 import { SalesReplayCase } from "./components/SalesReplayCase";
 import { DatasetWorkspace } from "./components/DatasetWorkspace";
 import { LineageTimeline } from "./components/LineageTimeline";
@@ -22,7 +23,7 @@ import { TransformationBuilder } from "./components/TransformationBuilder";
 import { WorkspaceSidebar, type WorkspaceSection } from "./components/WorkspaceSidebar";
 import { WorkspaceIcon, type WorkspaceIconName } from "./components/WorkspaceIcon";
 import { useAuthentication } from "./hooks/useAuthentication";
-import { useDatasetUpload } from "./hooks/useDatasetUpload";
+import { useDatasetUpload, type DemoSample } from "./hooks/useDatasetUpload";
 import { useDialogFocus } from "./hooks/useDialogFocus";
 import { isTerminalJobStatus, useProfilingJob } from "./hooks/useProfilingJob";
 import { useTransformations } from "./hooks/useTransformations";
@@ -48,15 +49,23 @@ function saveBlob(blob: Blob, filename: string) {
   link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url);
 }
 
+const caseNotices = {
+  "sales-replay": "Loaded the five-order sales case.",
+  "brazil-retail": "Loaded eight retail activities from IBGE’s December 2025 release.",
+};
+
 export function App({ initialResetToken = null }: { initialResetToken?: string | null }) {
-  const [startsWithSalesCase] = useState(() => !initialResetToken && new URLSearchParams(window.location.search).get("case") === "sales-replay");
+  const [initialSample] = useState<DemoSample>(() => {
+    const requested = new URLSearchParams(window.location.search).get("case");
+    return initialResetToken === null && (requested === "sales-replay" || requested === "brazil-retail") ? requested : "sample";
+  });
   const { theme, toggleTheme } = useTheme();
   const auth = useAuthentication();
   const jobs = useProfilingJob();
-  const workspace = useDatasetUpload(auth.project?.id ?? null, startsWithSalesCase ? "sales-replay" : "sample");
+  const workspace = useDatasetUpload(auth.project?.id ?? null, initialSample);
   const transformations = useTransformations(workspace.dataset, workspace.rows, workspace.setRows, workspace.refresh, jobs.track, workspace.columns, auth.live);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>("overview");
-  const [notice, setNotice] = useState(startsWithSalesCase ? "Loaded the five-order sales case." : "Explore the sample, or sign in to save and reopen your own work.");
+  const [notice, setNotice] = useState(initialSample !== "sample" ? caseNotices[initialSample] : "Explore the sample, or sign in to save and reopen your own work.");
   const [busy, setBusy] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
@@ -65,7 +74,7 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [connectionOptions, setConnectionOptions] = useState<{ mode: AccountMode; email?: string; token?: string }>({ mode: initialResetToken !== null ? "reset" : "login", token: initialResetToken ?? undefined });
-  const [tourStep, setTourStep] = useState<number | null>(initialResetToken !== null || startsWithSalesCase ? null : 0);
+  const [tourStep, setTourStep] = useState<number | null>(initialResetToken !== null || initialSample !== "sample" ? null : 0);
   const tourDialog = useDialogFocus(tourStep !== null, () => setTourStep(null));
   const [apiStatus, setApiStatus] = useState("not checked");
   const lifecycleOperation = useRef(false);
@@ -187,15 +196,15 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
     });
   }
 
-  function openSalesCase() {
+  function openCase(sample: keyof typeof caseNotices) {
     if (auth.live || combinedBusy) return;
     jobs.reset();
-    workspace.reset("sales-replay");
+    workspace.reset(sample);
     transformations.reset();
     transformations.setOperation("drop_duplicates");
     setActiveSection("overview");
-    setNotice("Loaded the five-order sales case.");
-    requestAnimationFrame(() => document.getElementById("sales-case-title")?.focus());
+    setNotice(caseNotices[sample]);
+    requestAnimationFrame(() => document.getElementById(sample === "brazil-retail" ? "retail-case-title" : "sales-case-title")?.focus());
   }
 
   function selectProject(projectId: number) {
@@ -324,7 +333,9 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
 
   const content = activeSection === "datasets" ? <><DatasetWorkspace rows={workspace.rows} columns={workspace.columns} live={auth.live} processing={processing} /><QualityContracts key={workspace.dataset?.id || "demo"} datasetId={workspace.dataset?.id || null} version={workspace.dataset?.version || 0} columns={workspace.columns} busy={combinedBusy} onTrack={jobs.track} /></>
     : activeSection === "transformations" ? <div className="work-grid"><TransformationBuilder live={auth.live} busy={combinedBusy || transformations.undoNeedsRecovery || (auth.live && !workspace.dataset)} columns={workspace.columns} operation={transformations.operation} draft={transformations.draft} engine={transformations.engine} catalog={transformations.catalog} catalogError={transformations.catalogError} preview={transformations.preview} onOperation={transformations.setOperation} onDraft={transformations.setDraft} onEngine={transformations.setEngine} onRetryCatalog={transformations.retryCatalog} onPreview={previewTransformation} onApply={applyTransformation} /><div className="side-stack"><LineageTimeline history={transformations.history} sourceName={workspace.datasetName} live={auth.live} canUndo={auth.live ? transformations.history.some((item) => item.status === "completed" && !item.undone_at) : transformations.localSnapshots.length > 0} busy={combinedBusy || transformations.historyLoading} undoNeedsRecovery={transformations.undoNeedsRecovery} onUndo={undoTransformation} />{transformations.historyError ? <div className="notice" role="alert">History could not be loaded: {transformations.historyError}<button className="secondary" disabled={combinedBusy || transformations.historyLoading} onClick={() => void transformations.loadHistory().catch(() => undefined)}>Retry history</button></div> : null}{workspace.dataset ? <SnapshotHistory key={workspace.dataset.id} datasetId={workspace.dataset.id} version={workspace.dataset.version} busy={combinedBusy} /> : null}</div></div>
-    : activeSection === "dashboards" ? <DashboardWorkspace live={auth.live} projectId={auth.project?.id || null} datasetId={workspace.dataset?.id || null} rows={workspace.rows} columns={workspace.columns} externalBusy={combinedBusy} onNotice={setNotice} onBusyChange={setBusy} />
+    : activeSection === "dashboards" ? <DashboardWorkspace key={workspace.sample === "brazil-retail" ? "retail" : "default"}
+        defaults={!auth.live && workspace.sample === "brazil-retail" ? { dimension: "activity_pt", measure: "sales_volume_change_pct", aggregation: "mean" } : undefined}
+        live={auth.live} projectId={auth.project?.id || null} datasetId={workspace.dataset?.id || null} rows={workspace.rows} columns={workspace.columns} externalBusy={combinedBusy} onNotice={setNotice} onBusyChange={setBusy} />
     : activeSection === "reports" ? <ReportsWorkspace live={auth.live} projectId={auth.project?.id || null} datasetId={workspace.dataset?.id || null} datasetName={workspace.datasetName} rows={workspace.dataset?.row_count || workspace.rows.length} columns={workspace.dataset?.column_count || workspace.columns.length} externalBusy={combinedBusy} onNotice={setNotice} onTrack={jobs.track} onBusyChange={setBusy} />
     : activeSection === "monitoring" ? <OperationsMonitor jobs={jobs.jobs} live={auth.live} apiStatus={apiStatus} onResume={(taskId) => void jobs.resume(taskId).then(() => setNotice("Monitoring resumed and the job completed."), (error) => setNotice(describeApiError(error)))} onCancel={(taskId) => void jobs.cancel(taskId).then(() => setNotice("Cancellation requested. The worker will stop at the next safe checkpoint."), (error) => setNotice(describeApiError(error)))} />
     : <><section className="metric-grid hero-metrics" aria-label="Dataset summary">{metrics.map((metric) => <div className="metric-card" key={metric.label}><span className="metric-icon"><WorkspaceIcon name={metric.icon} size={21} /></span><span className="metric-label">{metric.label}</span><strong>{metric.value.toLocaleString("en-US")}</strong><small>{metric.caption}</small></div>)}</section><DatasetWorkspace rows={workspace.rows} columns={workspace.columns} live={auth.live} processing={processing} /></>;
@@ -342,14 +353,19 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
       <div className="notice" role="status" aria-live="polite"><span aria-hidden="true">i</span>{notice}</div>
       {auth.live ? <WorkspacePicker projects={auth.projects} projectId={auth.project?.id ?? null} datasets={workspace.datasets} datasetId={workspace.dataset?.id ?? null} loading={workspace.catalogLoading} error={workspace.catalogError} busy={combinedBusy} onProject={selectProject} onDataset={(datasetId) => void openSavedDataset(datasetId)} onRefresh={() => void refreshWorkspace()} onCreateProject={() => void createWorkspace()} onDeleteProject={() => { if (auth.project) setDeletionTarget({ scope: "project", id: auth.project.id, name: auth.project.name }); }} onDeleteDataset={() => { if (workspace.dataset) setDeletionTarget({ scope: "dataset", id: workspace.dataset.id, name: workspace.dataset.original_filename }); }} /> : null}
       <section className="dataset-strip" aria-label="Current dataset"><div className="dataset-identity"><span className="dataset-icon"><WorkspaceIcon name="datasets" size={18} /></span><strong title={workspace.datasetName}>{workspace.datasetName}</strong><span className="status-pill">{workspace.dataset ? `Revision ${workspace.dataset.version}` : "Local preview"}</span></div><button className="text-button" onClick={() => setActiveSection(activeSection === "transformations" ? "datasets" : "transformations")}>{activeSection === "transformations" ? "Inspect dataset" : "View transformations"}<WorkspaceIcon name="chevron" size={15} /></button></section>
-      {!auth.live && activeSection === "overview" && (workspace.salesReplay
-        ? <SalesReplayCase rows={workspace.rows} busy={combinedBusy} canUndo={transformations.localSnapshots.length > 0}
-            onRemove={() => { transformations.applyDemoOperation("drop_duplicates", {}); setNotice("Removed duplicate rows from the sales case."); }}
-            onUndo={undoTransformation} />
-        : <section className="sales-case-entry" aria-label="Sales case study">
-            <p>Which sales channel leads after removing a duplicate order?</p>
-            <button className="secondary" disabled={combinedBusy} onClick={openSalesCase}>Replay sales case</button>
-          </section>)}
+      {!auth.live && activeSection === "overview" && <>
+        {workspace.sample === "sales-replay" && <SalesReplayCase rows={workspace.rows} busy={combinedBusy} canUndo={transformations.localSnapshots.length > 0}
+          onRemove={() => { transformations.applyDemoOperation("drop_duplicates", {}); setNotice("Removed duplicate rows from the sales case."); }}
+          onUndo={undoTransformation} />}
+        {workspace.sample === "brazil-retail" && <BrazilRetailCase rows={workspace.rows} columns={workspace.columns} />}
+        {workspace.sample !== "sales-replay" && workspace.sample !== "brazil-retail" && <section className="sales-case-entry" aria-label="Case studies">
+          <p>Explore a dataset</p>
+          <div className="sales-case-actions">
+            <button className="secondary" disabled={combinedBusy} onClick={() => openCase("sales-replay")}>Replay sales case</button>
+            <button className="secondary" disabled={combinedBusy} onClick={() => openCase("brazil-retail")}>Explore Brazilian retail</button>
+          </div>
+        </section>}
+      </>}
       {content}
       <footer className="workspace-footer"><div className="footer-summary"><WorkspaceIcon name="datasets" size={20} /><div><strong>{rowCount.toLocaleString("en-US")} {workspace.dataset ? "rows" : "preview rows"} <span>·</span> {columnCount} columns</strong><span>{workspace.dataset ? "Saved in your account" : "Local preview · up to 100 rows · local changes only"}</span></div></div><button className="primary" disabled={combinedBusy || transformations.undoNeedsRecovery} onClick={exportDataset}><WorkspaceIcon name="download" size={17} />{workspace.dataset ? "Export current version" : "Export preview CSV (up to 100 rows)"}</button></footer>
     </main>

@@ -4,7 +4,7 @@
 
 A buyer planning the next stock order could read the 4.8% as a reason to order more. The volume series gives a reason to check that interpretation first. Compare units sold, realized prices and product mix for the same stores and items before increasing quantities. The national survey cannot identify which titles sold fewer copies or explain changes at an individual store.
 
-[View the chart and all eight activities](https://mauriciotaguchi.com.br/case-studies/brazil-retail.html) · [Download the activity-level data](sample-data/ibge-retail-2025.csv)
+[Open the eight activity records in DataFlow](https://mauriciotaguchi.com.br/demos/dataflow/?case=brazil-retail) · [View the chart and all eight activities](https://mauriciotaguchi.com.br/case-studies/brazil-retail.html) · [Download the activity-level data](sample-data/ibge-retail-2025.csv)
 
 ## How the comparison works
 
