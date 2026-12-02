@@ -78,7 +78,7 @@ export function CsvImportDialog({ file, onClose, onConfirm }: Props) {
               <tbody>{preview.rows.map((row, index) => <tr key={index}>{preview.columns.map((column) => <td key={column}>{row[column] === null ? <span aria-label="Missing value">—</span> : String(row[column])}</td>)}</tr>)}</tbody>
             </table>
           </div>
-          {!preview.rows.length ? <p>The first record exceeds the preview size. The full file will be checked during import.</p> : null}
+          {!preview.rows.length ? <p>{sample?.truncated ? "The first record exceeds the preview size. The full file will be checked during import." : "This file contains a header with no data rows."}</p> : null}
         </> : null}
         {readError || preview?.error ? <p role="alert">{readError || preview?.error}</p> : null}
         {!sample && !readError ? <p role="status">Reading sample…</p> : null}

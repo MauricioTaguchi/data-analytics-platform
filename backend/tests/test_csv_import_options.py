@@ -1,4 +1,5 @@
 from io import BytesIO
+from types import SimpleNamespace
 import json
 from uuid import uuid4
 
@@ -24,6 +25,9 @@ def test_csv_options_preserve_codes_and_missing_values(tmp_path):
     path.write_text("loja;valor\n0012;19;90\n", encoding="utf-8")
     with pytest.raises(ValueError, match="more fields"):
         DatasetService.read_dataframe(path, OPTIONS)
+    path.write_text("loja;valor\n0012;19,90\n12\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Expected 2 fields in CSV record 3, found 1"):
+        DatasetService.inspect_staged_dataset(SimpleNamespace(stored_path=str(path), csv_options=OPTIONS))
 
 
 def test_csv_preview_transform_export_and_undo_keep_import_settings(client, auth_headers):

@@ -1,3 +1,4 @@
+import csv
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -529,7 +530,31 @@ class DatasetService:
     @classmethod
     def read_snapshot(cls, dataset: StoredSnapshot) -> pd.DataFrame:
         snapshot = SnapshotRef.from_dataset(dataset)
+        if snapshot.csv_options is None:
+            return cls.read_dataframe(snapshot.path)
         return cls.read_dataframe(snapshot.path, snapshot.csv_options)
+
+    @staticmethod
+    def validate_csv_layout(path: Path, options: dict) -> None:
+        """Validate the entire confirmed CSV once before publishing the import.
+
+        Pandas can pad short records or consume extra fields as an implicit index.
+        Both change the meaning of a record without necessarily raising an error.
+        """
+        csv.field_size_limit(max(csv.field_size_limit(), path.stat().st_size))
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as source:
+                records = csv.reader(source, delimiter=options["delimiter"], strict=True)
+                header = next((row for row in records if row), [])
+                if not header or any(not name.strip() for name in header) or len(header) != len(set(header)):
+                    raise ValueError("CSV column names must be nonempty and unique.")
+                for number, row in enumerate((row for row in records if row), start=1):
+                    if number > settings.MAX_DATASET_ROWS:
+                        raise DatasetExpansionLimitError(f"Datasets are limited to {settings.MAX_DATASET_ROWS:,} rows.")
+                    if len(row) != len(header):
+                        raise ValueError(f"Expected {len(header)} fields in CSV record {number + 1}, found {len(row)}.")
+        except csv.Error as exc:
+            raise ValueError(f"Invalid CSV format: {exc}. Check the delimiter and quoting.") from exc
 
     @classmethod
     def inspect_staged_dataset(
@@ -539,6 +564,9 @@ class DatasetService:
         path = Path(dataset.stored_path)
         identity = cls._verify_preview_source(path, expected_sha256, expected_size_bytes)
         try:
+            csv_options = getattr(dataset, "csv_options", None)
+            if path.suffix.lower() == ".csv" and csv_options is not None:
+                cls.validate_csv_layout(path, csv_options)
             dataframe = cls.read_snapshot(dataset)
         except Exception as exc:
             raise ValueError(f"Could not read the file: {exc}") from exc

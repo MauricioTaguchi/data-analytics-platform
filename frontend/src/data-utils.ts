@@ -81,7 +81,7 @@ function csvRecords(text: string, delimiter: string, preview: boolean, truncated
   };
   const finishRecord = (lineBreak = false) => {
     const hasContent = record.length > 0 || field.trim() !== "" || wasQuoted
-      || (lineBreak && records[0]?.length === 1);
+      || (!preserveSpaces && lineBreak && records[0]?.length === 1);
     finishField();
     if (hasContent) records.push(record);
     record = [];
@@ -115,7 +115,7 @@ function csvRecords(text: string, delimiter: string, preview: boolean, truncated
     finishRecord();
   }
   const [header, ...rows] = records;
-  if (!header?.length || (!rows.length && !truncated)) throw new Error("The CSV file does not contain any data rows.");
+  if (!header?.length || (!rows.length && !preserveSpaces)) throw new Error("The CSV file does not contain any data rows.");
   const columns = header.map((cell) => cell.text);
   if (columns.some((column) => column.trim() === "") || new Set(columns).size !== columns.length) {
     throw new Error("CSV column names must be nonempty and unique.");
@@ -127,8 +127,8 @@ function csvRecords(text: string, delimiter: string, preview: boolean, truncated
 }
 
 export function parseCsvText(text: string, options?: CsvImportOptions): DataRow[] {
-  const { columns, rows } = csvRecords(text, options?.delimiter ?? ",", false, false, Boolean(options));
-  if (options) return interpretedRows(columns, rows, options);
+  if (options) return parseCsvImport(text, options).rows;
+  const { columns, rows } = csvRecords(text, ",", false, false, false);
   return rows.slice(0, 100).map((values) => Object.fromEntries(columns.map((column, index) => {
     const cell = values[index];
     const value = cell.quoted ? cell.text : cell.text === "" ? null
@@ -142,11 +142,15 @@ const decimalPatterns = {
   ",": /^[+-]?(?:\d+(?:,\d*)?|,\d+)(?:[eE][+-]?\d+)?$/,
 };
 
+// Standard pandas CSV missing markers. A text-column override preserves all nonempty literals.
+const csvMissingValues = new Set(["", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+  "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null"]);
+
 function interpretedRows(columns: string[], rows: CsvField[][], options: CsvImportOptions): DataRow[] {
   const asText = new Set(options.text_columns);
   const types = columns.map((column, index) => {
     if (asText.has(column)) return "text";
-    const populated = rows.map((row) => row[index].text.trim()).filter(Boolean);
+    const populated = rows.map((row) => row[index].text).filter((value) => !csvMissingValues.has(value)).map((value) => value.trim());
     if (populated.length && populated.every((value) => /^(true|false)$/i.test(value))) return "boolean";
     if (populated.every((value) => decimalPatterns[options.decimal].test(value)
       && Number.isFinite(Number(value.replace(options.decimal, "."))))) return "number";
@@ -154,7 +158,7 @@ function interpretedRows(columns: string[], rows: CsvField[][], options: CsvImpo
   });
   return rows.slice(0, 100).map((row) => Object.fromEntries(columns.map((column, index) => {
     const value = row[index].text;
-    if (value === "") return [column, null];
+    if (value === "" || (!asText.has(column) && csvMissingValues.has(value))) return [column, null];
     if (types[index] === "boolean") return [column, value.trim().toLowerCase() === "true"];
     if (types[index] === "number" && value.trim()) return [column, Number(value.trim().replace(options.decimal, "."))];
     return [column, value];
@@ -184,6 +188,11 @@ export function suggestCsvOptions(sample: CsvSample): CsvImportOptions {
     return /^[+-]?0\d+$/.test(value) || (/^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)));
   }));
   return { delimiter, decimal: commaDecimals && !pointDecimals ? "," : ".", text_columns };
+}
+
+export function parseCsvImport(text: string, options: CsvImportOptions) {
+  const { columns, rows } = csvRecords(text, options.delimiter, false, false, true);
+  return { columns, rows: interpretedRows(columns, rows, options) };
 }
 
 export function previewCsvSample(sample: CsvSample, options: CsvImportOptions) {
