@@ -18,7 +18,7 @@ from app.services.job_service import JobService
 from app.services.outbox_service import OutboxService
 
 
-def evaluate_quality(path: Path, rules: list[dict]) -> dict:
+def evaluate_quality(path: Path, rules: list[dict], csv_options: dict | None = None) -> dict:
     """Runs only inside the resource-supervised child in production.
 
     Nullability excludes empty text. Uniqueness ignores nulls and counts duplicate
@@ -32,7 +32,7 @@ def evaluate_quality(path: Path, rules: list[dict]) -> dict:
 
     contract = QualityContractCreate.model_validate({"name": "Evaluation", "rules": rules})
     fingerprint = SnapshotService.digest(path)
-    frame = DatasetService.read_dataframe(path)
+    frame = DatasetService.read_dataframe(path, csv_options)
     row_count = len(frame)
     results = []
 
