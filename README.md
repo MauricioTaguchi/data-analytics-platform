@@ -2,13 +2,13 @@
 
 # DataFlow
 
-### From raw data to clear decisions. Every transformation has a history.
+### Which sales channel led after a duplicate order was removed?
 
-Upload, inspect, transform, undo, and publish analytics from one workspace.
+Retail appears to lead in a five-row sales extract. One BRL 899.90 order was counted twice. Remove the duplicate and Online leads by BRL 498.10 on recorded sales. Two similar purchases have different order IDs and both count. One order is still missing an amount.
 
-[**Live demo**](https://mauriciotaguchi.com.br/demos/dataflow/) · [**Case study**](https://mauriciotaguchi.com.br/case-studies/dataflow.html)
+[**Replay the sales decision**](https://mauriciotaguchi.com.br/demos/dataflow/?case=sales-replay) · [Inspect the five source rows and the calculation](docs/SALES_REPLAY_CASE.md)
 
-No installation needed. The hosted demo uses synthetic sample data; changes reset on reload, and uploads and API connections are disabled.
+The browser demo uses synthetic data. You can undo the correction or reload to reset it. File uploads and API connections are available in the full application.
 
 [![CI](https://github.com/MauricioTaguchi/data-analytics-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/MauricioTaguchi/data-analytics-platform/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/MauricioTaguchi/data-analytics-platform/actions/workflows/codeql.yml/badge.svg)](https://github.com/MauricioTaguchi/data-analytics-platform/actions/workflows/codeql.yml)
@@ -24,7 +24,9 @@ No installation needed. The hosted demo uses synthetic sample data; changes rese
 
 </div>
 
-**DataFlow is a data analytics platform built around traceable, reversible work.** Analysts can explore data quality, preview changes, build dashboards, and generate reports. The backend makes dataset revisions, background jobs, audit events, and recovery explicit, so the same workflow can be inspected and tested beyond the interface.
+DataFlow lets analysts preview changes, inspect which dataset revision produced a chart or report, and undo a correction. The backend records each revision, job and audit event. [DataFlow engineering case study](https://mauriciotaguchi.com.br/case-studies/dataflow.html)
+
+**Brazilian retail analysis.** Which retail activities recorded higher revenue while selling less volume? Compare both measures from the Brazilian Institute of Geography and Statistics (IBGE) for the same period, then inspect the source figures. [Read the analysis](https://mauriciotaguchi.com.br/case-studies/brazil-retail.html) · [Reproduce it from IBGE data](docs/IBGE_RETAIL_CASE.md)
 
 > **Project status:** a portfolio/reference implementation with tested data-integrity, account, and recovery controls. The public demo is isolated; a full hosted deployment still needs an approved infrastructure budget, operational configuration, deployment-specific recovery/capacity evidence, and external review. Single-node operation is deliberate; high availability or distributed processing should follow actual service requirements. See [Known limitations](docs/LIMITATIONS.md).
 
@@ -44,9 +46,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open `http://localhost:5173`. Try a transformation, inspect its lineage, and undo it before exploring dashboards and reports.
-
-For a five-row sales example, [replay the case in the public demo](https://mauriciotaguchi.com.br/demos/dataflow/?case=sales-replay). Compare the channel totals, remove the duplicate order, and undo the change. The [case walkthrough and source CSV](docs/SALES_REPLAY_CASE.md) explain which repeat purchase to keep.
+Open `http://localhost:5173/?case=sales-replay` to inspect the original channel totals, remove the duplicate, and undo the change.
 
 ### Run the complete platform
 
@@ -95,7 +95,7 @@ Scatter charts retain the original numeric X/Y pairs; display limits and omitted
 
 ## Engineering with evidence
 
-The implementation focuses on failure modes that appear when a data workflow crosses HTTP, a queue, a database, and file storage.
+A dashboard grouped revenue using two of 34 Parquet columns. On 100,000 synthetic rows, the median warm query took **25.9 ms** with DuckDB reading the two columns and **99.9 ms** with Pandas loading the full file. At 10,000 rows, Pandas took 11.9 ms and DuckDB took 13.8 ms. Both paths returned identical chart values. DataFlow uses projected queries for eligible Parquet charts and retains the Pandas path when a chart needs its type or ordering rules. The timings come from a single machine. [Benchmark method and results](docs/BENCHMARKS.md#initial-reference-observation)
 
 | Engineering problem | Implemented behavior | Evidence |
 | --- | --- | --- |
