@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { createChart, createDashboard, describeApiError, fetchChartData, isRequestCancelled, listCharts, listDashboards, type Aggregation, type Chart, type ChartData, type ChartType, type Dashboard } from "../api-client";
 import type { DataRow } from "../data-utils";
 
-type Props = { live: boolean; projectId: number | null; datasetId: number | null; rows: DataRow[]; columns: string[]; externalBusy: boolean; onNotice: (message: string) => void; onBusyChange: (busy: boolean) => void };
+type ChartDefaults = { dimension: string; measure: string; aggregation: Aggregation };
+type Props = { defaults?: ChartDefaults; live: boolean; projectId: number | null; datasetId: number | null; rows: DataRow[]; columns: string[]; externalBusy: boolean; onNotice: (message: string) => void; onBusyChange: (busy: boolean) => void };
 
 type ChartAccumulator = { count: number; numericCount: number; sum: number; min: number; max: number };
 export type InteractiveRequest = Readonly<{ controller: AbortController; epoch: number }>;
@@ -317,15 +318,15 @@ export function ChartVisual({ data, type = "bar" }: { data: ChartData | null; ty
   })}</div><ChartValuesTable id={valuesId} data={data} type={type} rows={data.labels.slice(0, 12).map((label, index) => ({ label, value: displayedValues[index] }))} /></>;
 }
 
-export function DashboardWorkspace({ live, projectId, datasetId, rows, columns, externalBusy, onNotice, onBusyChange }: Props) {
+export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows, columns, externalBusy, onNotice, onBusyChange }: Props) {
   const fieldId = useId();
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [charts, setCharts] = useState<Chart[]>([]);
   const [data, setData] = useState<ChartData | null>(null);
   const [dataType, setDataType] = useState<ChartType>("bar");
-  const [xColumn, setXColumn] = useState(columns.includes("category") ? "category" : columns[0] || "");
-  const [yColumn, setYColumn] = useState(columns.includes("total") ? "total" : columns.find((column) => typeof rows[0]?.[column] === "number") || columns[0] || "");
-  const [aggregation, setAggregation] = useState<Aggregation>("sum");
+  const [xColumn, setXColumn] = useState(defaults?.dimension ?? (columns.includes("category") ? "category" : columns[0] || ""));
+  const [yColumn, setYColumn] = useState(defaults?.measure ?? (columns.includes("total") ? "total" : columns.find((column) => typeof rows[0]?.[column] === "number") || columns[0] || ""));
+  const [aggregation, setAggregation] = useState<Aggregation>(defaults?.aggregation ?? "sum");
   const [chartType, setChartType] = useState<ChartType>("bar");
   const [visualTitle, setVisualTitle] = useState("");
   const [selectedDashboardId, setSelectedDashboardId] = useState<number | null>(null);

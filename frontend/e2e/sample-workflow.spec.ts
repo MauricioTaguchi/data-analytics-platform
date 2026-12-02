@@ -100,3 +100,44 @@ test("sales case measures the same five orders before removal, after removal and
   await expect(salesCase.getByRole("heading")).toBeFocused();
   await expect(salesCase).toContainText("5 rows · 4 recorded amounts · 1 missing");
 });
+
+test("IBGE sectors use real workspace data, a reversible comparison filter and a meaningful default chart", async ({ page }) => {
+  await page.goto("/?case=brazil-retail");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const study = page.getByRole("region", { name: "Where did revenue rise as sales volume fell?" });
+  const table = study.getByRole("table", { name: "Annual change by retail activity" });
+  await expect(table.locator("tbody tr")).toHaveCount(8);
+  await study.getByRole("checkbox").check();
+  const books = table.locator("tbody tr");
+  await expect(books).toHaveCount(1);
+  await expect(books.getByRole("rowheader")).toHaveText("Livros, jornais, revistas e papelaria");
+  await expect(books.getByRole("cell")).toHaveText(["+4.8%", "−0.9%", "+5.7 pp"]);
+  await expect(study.getByRole("status")).toHaveText("1 of 8 comparable sectors meet both conditions.");
+  await study.getByRole("checkbox").uncheck();
+  await expect(table.locator("tbody tr")).toHaveCount(8);
+
+  await openSection(page, "Dashboards");
+  await expect(page.getByLabel("Dimension", { exact: true })).toHaveValue("activity_pt");
+  await expect(page.getByLabel("Measure", { exact: true })).toHaveValue("sales_volume_change_pct");
+  await expect(page.getByLabel("Aggregation", { exact: true })).toHaveValue("mean");
+  await page.getByRole("button", { name: "Build chart" }).click();
+  await page.getByText("View chart values", { exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: "Livros, jornais, revistas e papelaria" })).toContainText("-0.9");
+
+  await openSection(page, "Transformations");
+  await page.getByRole("button", { name: "Remove columns", exact: true }).click();
+  await page.getByRole("checkbox", { name: "sales_volume_change_pct", exact: true }).check();
+  await page.getByRole("button", { name: "Apply transformation" }).click();
+  await openSection(page, "Overview");
+  await expect(study).toContainText("The comparison needs sales_volume_change_pct");
+  await expect(table).toHaveCount(0);
+  await openSection(page, "Transformations");
+  await page.getByRole("button", { name: "Undo latest transformation" }).click();
+  await openSection(page, "Overview");
+  await expect(table.locator("tbody tr")).toHaveCount(8);
+  await page.getByRole("button", { name: "Use sample" }).click();
+  await expect(study).toHaveCount(0);
+  await page.getByRole("button", { name: "Explore Brazilian retail" }).click();
+  await expect(study.getByRole("heading")).toBeFocused();
+  await expect(table.locator("tbody tr")).toHaveCount(8);
+});
