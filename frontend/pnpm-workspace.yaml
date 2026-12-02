@@ -2,4 +2,4 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  '@typescript-eslint/typescript-estree>minimatch': '11.0.4'
+  '@typescript-eslint/typescript-estree>minimatch': '11.0.8'
