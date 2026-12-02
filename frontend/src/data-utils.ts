@@ -65,6 +65,22 @@ export type CsvImportOptions = { delimiter: "," | ";" | "\t"; decimal: "." | ","
 export type CsvSample = { text: string; truncated: boolean };
 type CsvField = { text: string; quoted: boolean };
 
+export async function readCsvFile(file: Blob, maxBytes = file.size): Promise<CsvSample> {
+  const truncated = file.size > maxBytes;
+  const bytes = await file.slice(0, maxBytes).arrayBuffer();
+  let text: string;
+  try {
+    // A sample can end mid-character. The full-file read must validate its final bytes.
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated });
+  } catch {
+    throw new Error("Invalid CSV encoding. Save the file as UTF-8 and try again.");
+  }
+  if (text.includes("\u0000")) {
+    throw new Error("CSV files cannot contain null bytes. Save the file as UTF-8 and remove any NUL characters.");
+  }
+  return { text, truncated };
+}
+
 function csvRecords(text: string, delimiter: string, preview: boolean, truncated: boolean, preserveSpaces: boolean) {
   const source = text.replace(/^\uFEFF/, "");
   const records: CsvField[][] = [];

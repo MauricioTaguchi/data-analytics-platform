@@ -111,6 +111,33 @@ def test_parquet_aggregation_does_not_materialize_dataframe(tmp_path, monkeypatc
     assert DashboardService.build_chart_data(None, chart(), 1)["values"] == [1000]
 
 
+@pytest.mark.parametrize("definition, expected_labels, expected_values", [
+    (chart(chart_type="kpi", x_column=None, y_column="sales"), ["Revenue"], [300]),
+    (chart(x_column="store", y_column="sales"), ["A", "B"], [100, 200]),
+    (chart(x_column="Sales", y_column="sales_1"), ["10", "20"], [1000, 2000]),
+    (chart(chart_type="scatter", x_column="sales", y_column="Sales"), [100, 200], [10, 20]),
+    (chart(chart_type="table", x_column=None, y_column=None, filters_json={"sales": {"eq": 100}}), [], []),
+])
+def test_parquet_keeps_case_sensitive_source_columns(tmp_path, monkeypatch, definition, expected_labels, expected_values):
+    path = tmp_path / "stores.parquet"
+    frame = pd.DataFrame({"Store": ["X", "Y"], "store": ["A", "B"], "Sales": [10, 20],
+                          "sales": [100, 200], "sales_1": [1000, 2000]})
+    frame.to_parquet(path, index=False)
+    expected = json_value(DashboardService._build_pandas_chart(frame, definition))
+    dataset = SimpleNamespace(stored_path=str(path), version=1)
+    monkeypatch.setattr(DashboardService, "ensure_dataset_for_dashboard", classmethod(lambda *_: dataset))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Case-sensitive Parquet charts must still use bounded SQL")
+
+    monkeypatch.setattr(pd, "read_parquet", forbidden)
+    result = DashboardService.build_chart_data(None, definition, 1)
+    assert result == expected
+    assert result["labels"] == expected_labels and result["values"] == expected_values
+    if definition.chart_type == "table":
+        assert result["rows"] == [{"Store": "X", "store": "A", "Sales": 10, "sales": 100, "sales_1": 1000}]
+
+
 def test_cache_checks_authorization_and_separates_owner_revision_definition(tmp_path, monkeypatch):
     chart_cache.clear()
     path = tmp_path / "source.csv"

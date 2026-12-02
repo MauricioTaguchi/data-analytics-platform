@@ -15,7 +15,7 @@ import {
   type Dataset,
   type JobStatus,
 } from "../api-client";
-import { parseCsvImport, parseCsvText, type CsvImportOptions, type DataRow } from "../data-utils";
+import { parseCsvImport, parseCsvText, readCsvFile, type CsvImportOptions, type DataRow } from "../data-utils";
 
 import { SALES_REPLAY_ROWS } from "../sales-replay";
 
@@ -141,7 +141,7 @@ export function useDatasetUpload(projectId: number | null = null, initialSample:
       controller.signal.throwIfAborted();
       if (uploadProjectId === null) {
         if (!file.name.toLowerCase().endsWith(".csv")) throw new Error("Local mode accepts CSV files. Connect the API for Excel, JSON, or Parquet.");
-        const text = await file.text();
+        const { text } = await readCsvFile(file);
         controller.signal.throwIfAborted();
         const parsed = csvOptions ? parseCsvImport(text, csvOptions) : { columns: null, rows: parseCsvText(text) };
         setSalesReplay(false);

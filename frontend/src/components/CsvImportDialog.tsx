@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { previewCsvSample, suggestCsvOptions, type CsvImportOptions, type CsvSample } from "../data-utils";
+import { previewCsvSample, readCsvFile, suggestCsvOptions, type CsvImportOptions, type CsvSample } from "../data-utils";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import "./CsvImportDialog.css";
 
@@ -18,12 +18,13 @@ export function CsvImportDialog({ file, onClose, onConfirm }: Props) {
 
   useEffect(() => {
     let active = true;
-    void file.slice(0, SAMPLE_BYTES).text().then((text) => {
+    void readCsvFile(file, SAMPLE_BYTES).then((nextSample) => {
       if (!active) return;
-      const nextSample = { text, truncated: file.size > SAMPLE_BYTES };
       setOptions(suggestCsvOptions(nextSample));
       setSample(nextSample);
-    }).catch(() => { if (active) setReadError("Could not read this file. Select it again to retry."); });
+    }).catch((error) => {
+      if (active) setReadError(error instanceof Error ? error.message : "Could not read this file. Select it again to retry.");
+    });
     return () => { active = false; };
   }, [file]);
 
