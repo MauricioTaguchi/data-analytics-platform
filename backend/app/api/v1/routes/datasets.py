@@ -2,10 +2,12 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -20,6 +22,7 @@ from app.models.report import Report
 from app.models.transformation import Transformation
 from app.models.user import User
 from app.schemas.dataset import (
+    CsvImportOptions,
     DatasetProfileResponse,
     DatasetEventResponse,
     DatasetResponse,
@@ -178,6 +181,7 @@ def attach_reserved_import(
 async def upload_dataset(
     project_id: int,
     file: UploadFile = File(...),
+    csv_options: Annotated[str | None, Form(max_length=256_000)] = None,
     requested_task_id: UUID | None = Header(default=None, alias="X-Task-ID"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -188,6 +192,14 @@ async def upload_dataset(
         DatasetService.ensure_project(db, project_id, user.id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Project not found.") from exc
+    options = None
+    if csv_options is not None:
+        if Path(file.filename or "").suffix.lower() != ".csv":
+            raise HTTPException(status_code=422, detail="CSV options can only be used with a CSV file.")
+        try:
+            options = CsvImportOptions.model_validate_json(csv_options).model_dump()
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail="Invalid CSV options: " + exc.errors()[0]["msg"]) from exc
     task_id = resolve_task_id(requested_task_id)
     existing = JobService.owned(db, task_id, user.id)
     if existing:
@@ -207,7 +219,8 @@ async def upload_dataset(
         prior_dataset = db.get(Dataset, existing.dataset_id)
         prior_project = db.get(Project, prior_dataset.project_id) if prior_dataset else None
         if (not prior_dataset or prior_dataset.deleted_at is not None or not prior_project
-                or prior_project.deleted_at is not None or prior_project.id != project_id):
+                or prior_project.deleted_at is not None or prior_project.id != project_id
+                or prior_dataset.csv_options != options):
             raise HTTPException(status_code=409, detail="X-Task-ID is already in use. Start a new upload.")
         return {
             "dataset_id": existing.dataset_id,
@@ -246,6 +259,7 @@ async def upload_dataset(
             file,
             capacity_task_id=task_id,
         )
+        dataset.csv_options = options
         dataset_id = int(dataset.id)
         staged_path = Path(dataset.stored_path)
         if not attach_reserved_import(db, task_id, user.id, dataset_id):
@@ -321,7 +335,7 @@ def preview_dataset(
         manifest = SnapshotService.manifest(db, dataset.id, dataset.stored_path)
         source = SimpleNamespace(
             stored_path=dataset.stored_path, status=dataset.status,
-            preview_cache=PreviewCacheService.metadata(manifest),
+            preview_cache=PreviewCacheService.metadata(manifest), csv_options=dataset.csv_options,
         )
         # No database transaction/connection is held while a parser runs.
         db.rollback()

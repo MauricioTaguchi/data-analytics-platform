@@ -24,6 +24,17 @@ curl http://localhost:8000/api/v1/datasets/jobs/TASK_ID \
   -H "Authorization: Bearer ACCESS_TOKEN"
 ```
 
+For a semicolon-delimited CSV with Brazilian decimal commas, supply the optional `csv_options` form field alongside the original file. Choose identifier columns as text to preserve leading zeros and codes such as `NA`. Empty cells in those columns remain missing.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/datasets/project/1 \
+  -H "Authorization: Bearer ACCESS_TOKEN" \
+  -F "file=@vendas.csv;type=text/csv" \
+  --form-string 'csv_options={"delimiter":";","decimal":",","text_columns":["loja"]}'
+```
+
+Comma, semicolon and tab delimiters are supported. Use `.` or `,` for the decimal mark. The import retains the original bytes and the selected interpretation when a project is reopened or a transformation is undone. Omitting the options preserves the original parser defaults for existing API clients.
+
 ## Preview and enqueue a transformation
 
 ```bash
