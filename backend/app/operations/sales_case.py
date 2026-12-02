@@ -15,7 +15,7 @@ from app.services.chart_query import json_value, query_parquet
 from app.services.dashboard_service import DashboardService
 from app.services.dataset_service import DatasetService
 
-SOURCE = Path(__file__).resolve().parents[3] / "docs/sample-data/sales-replay.csv"
+SOURCE = Path(__file__).resolve().parents[3] / "frontend/src/samples/sales-replay.csv"
 
 
 def _chart(kind, aggregation):

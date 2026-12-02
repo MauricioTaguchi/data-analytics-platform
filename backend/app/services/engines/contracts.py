@@ -19,6 +19,11 @@ class EngineResourceLimitError(ValueError):
 @dataclass(frozen=True)
 class SnapshotRef:
     path: Path
+    csv_options: dict | None = None
+
+    @classmethod
+    def from_dataset(cls, dataset) -> "SnapshotRef":
+        return cls(Path(dataset.stored_path), getattr(dataset, "csv_options", None))
 
 
 @dataclass(frozen=True)

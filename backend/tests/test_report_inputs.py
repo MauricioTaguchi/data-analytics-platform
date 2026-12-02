@@ -1,4 +1,5 @@
 """Reports retain admission-time content across revisions, recovery and cleanup."""
+import csv
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pypdf import PdfReader
 
 from app.core.config import settings
 from app.db.session import SessionLocal
@@ -15,6 +17,7 @@ from app.models.dataset_snapshot import DatasetSnapshot
 from app.models.job import JobRecord
 from app.models.report import Report
 from app.services.artifact_service import ArtifactService
+from app.services.dataset_service import DatasetService
 from app.services.engines import EngineResourceLimitError, ResourcePolicy
 from app.services.engines import runner
 from app.services.job_service import JobService
@@ -232,6 +235,34 @@ def test_renderer_requires_supervised_profile_and_prints_provenance(tmp_path, mo
     assert "Dataset revision: 4" in paragraphs and "Snapshot version: 2" in paragraphs
     assert f"Source SHA-256: {'a' * 64}" in paragraphs
     assert (tmp_path / "provenance.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_pdf_paginates_all_column_findings_and_recommendations(tmp_path):
+    names = [f"field_{number:02}" for number in range(1, 61)]
+    source = tmp_path / "wide.csv"
+    with source.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(names)
+        for row in range(10):
+            values = [row if row >= 3 else ""] * len(names)
+            values[25] = row if row >= 1 else ""
+            writer.writerow(values)
+
+    dataset = SimpleNamespace(stored_path=str(source), original_filename=source.name)
+    dataset.profile_json = DatasetService.build_profile(dataset)
+    output = tmp_path / "wide.pdf"
+    ReportService.generate_pdf(SimpleNamespace(name="Sales"), dataset, output)
+
+    pages = [page.extract_text() for page in PdfReader(output).pages]
+    quality_text = "\n".join(pages).split("Column quality", 1)[1].split("Recommendations", 1)[0]
+    evidence_rows = [line.split() for line in quality_text.splitlines() if line.startswith("field_")]
+    assert [row[0] for row in evidence_rows] == names
+    assert evidence_rows[25] == ["field_26", "float64", "10.0", "9", "0"]
+    table_pages = [page for page in pages if any(line.startswith("field_") for line in page.splitlines())]
+    assert len(table_pages) > 1
+    assert all("Column Type % Missing Unique Outliers" in page for page in table_pages)
+    report_text = " ".join(" ".join(pages).split())
+    assert all(suggestion in report_text for suggestion in dataset.profile_json["suggestions"])
 
 
 def test_report_migration_preserves_unknown_legacy_provenance(tmp_path):

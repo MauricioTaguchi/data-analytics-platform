@@ -124,7 +124,7 @@ def test_cache_checks_authorization_and_separates_owner_revision_definition(tmp_
         if not permitted:
             raise ValueError("Dashboard not found.")
         return dataset
-    def read(_path):
+    def read(_path, csv_options=None):
         calls.append(True)
         return frame
     monkeypatch.setattr(DashboardService, "ensure_dataset_for_dashboard", classmethod(authorize))

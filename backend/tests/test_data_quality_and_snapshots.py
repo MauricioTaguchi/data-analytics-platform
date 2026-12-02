@@ -42,7 +42,7 @@ def test_profile_is_strict_json_and_distinguishes_infinity_from_missing(tmp_path
 
 def test_empty_profile_and_nullable_numeric_columns_are_strict_json(monkeypatch):
     frame = pd.DataFrame({"integer": pd.Series([], dtype="Int64"), "flag": pd.Series([], dtype="boolean")})
-    monkeypatch.setattr(DatasetService, "read_dataframe", lambda _path: frame)
+    monkeypatch.setattr(DatasetService, "read_dataframe", lambda _path, _options=None: frame)
     profile = DatasetService.build_profile(snapshot("unused.parquet"))
     json.dumps(profile, allow_nan=False)
     assert profile["summary"]["rows"] == 0
@@ -59,7 +59,7 @@ def test_preview_normalizes_nested_cells_and_numpy_scalars():
 
 def test_profile_counts_nested_values_without_hash_errors(monkeypatch):
     frame = pd.DataFrame({"payload": [[1, None], [1, None], {"a": 2}], "value": [1, 1, 2]})
-    monkeypatch.setattr(DatasetService, "read_dataframe", lambda _path: frame)
+    monkeypatch.setattr(DatasetService, "read_dataframe", lambda _path, _options=None: frame)
     result = DatasetService.build_profile(snapshot("unused.json"))
     assert result["summary"]["duplicate_rows"] == 1
     assert result["columns"][0]["unique_count"] == 2

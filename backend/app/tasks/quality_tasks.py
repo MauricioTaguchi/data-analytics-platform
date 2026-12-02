@@ -32,13 +32,13 @@ def evaluate_quality_task(self, evaluation_id: int):
         if contract is None:
             raise JobStateConflict("Quality contract does not match the durable evaluation.")
         rules = contract.rules_json
-        source = SnapshotRef(Path(evaluation.snapshot_path))
         expected_digest = evaluation.snapshot_sha256
         JobService.lock_owner(db, owner_id)
         job, acquired = JobService.start(db, task_id, attempt_token=attempt_token, stage="quality-checks", progress=10)
         if not acquired:
             return job.result_json or {"status": job.status.lower(), "evaluation_id": evaluation_id}
-        QualityService.owned_dataset(db, dataset_id, owner_id)
+        dataset = QualityService.owned_dataset(db, dataset_id, owner_id)
+        source = SnapshotRef(Path(evaluation.snapshot_path), dataset.csv_options)
         evaluation.status = "running"
         db.commit()
 

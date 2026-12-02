@@ -124,10 +124,16 @@ def generate_report_task(self, report_id: int):
         input_snapshot_version = report.snapshot_version
         input_digest = report.snapshot_sha256
         input_size = report.snapshot_size_bytes
+        source_path = Path(input_path)
+        # The original CSV dialect is immutable across dataset revisions.
+        # Resolve it against the pinned input, even after the head becomes Parquet.
+        csv_options = None
+        if source_path.suffix.lower() == ".csv":
+            csv_options = db.query(Dataset.csv_options).filter_by(id=report.dataset_id).scalar()
         _lease_checkpoint(db, task_id, attempt_token)
         policy = ResourcePolicy.configured(quota_remaining_bytes=settings.MAX_JOB_RESULT_SIZE_MB * 1024 * 1024)
         profile = run_profile(
-            SnapshotRef(Path(input_path)), policy,
+            SnapshotRef(source_path, csv_options), policy,
             lambda: _lease_checkpoint(db, task_id, attempt_token),
             expected_sha256=input_digest, expected_size_bytes=input_size,
         )

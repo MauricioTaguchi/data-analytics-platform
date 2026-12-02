@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { checkApiHealth, describeApiError, downloadDataset, type AuthenticationInput } from "./api-client";
-import { exportCsvText } from "./data-utils";
+import { exportCsvText, type CsvImportOptions } from "./data-utils";
 import { processingState } from "./processing-state";
 import { deleteSavedResource, type DeletionTarget } from "./lifecycle-api";
+import { CsvImportDialog } from "./components/CsvImportDialog";
 import { DeleteResourceDialog } from "./components/DeleteResourceDialog";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import type { AccountMode } from "./account-utils";
 import { AccountPanel } from "./components/AccountPanel";
 import { ConnectionPanel } from "./components/ConnectionPanel";
 import { DashboardWorkspace } from "./components/DashboardWorkspace";
+import { SalesReplayCase } from "./components/SalesReplayCase";
 import { DatasetWorkspace } from "./components/DatasetWorkspace";
 import { LineageTimeline } from "./components/LineageTimeline";
 import { OperationsMonitor } from "./components/OperationsMonitor";
@@ -47,21 +49,23 @@ function saveBlob(blob: Blob, filename: string) {
 }
 
 export function App({ initialResetToken = null }: { initialResetToken?: string | null }) {
+  const [startsWithSalesCase] = useState(() => !initialResetToken && new URLSearchParams(window.location.search).get("case") === "sales-replay");
   const { theme, toggleTheme } = useTheme();
   const auth = useAuthentication();
   const jobs = useProfilingJob();
-  const workspace = useDatasetUpload(auth.project?.id ?? null);
+  const workspace = useDatasetUpload(auth.project?.id ?? null, startsWithSalesCase ? "sales-replay" : "sample");
   const transformations = useTransformations(workspace.dataset, workspace.rows, workspace.setRows, workspace.refresh, jobs.track, workspace.columns, auth.live);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>("overview");
-  const [notice, setNotice] = useState("Explore the sample, or sign in to save and reopen your own work.");
+  const [notice, setNotice] = useState(startsWithSalesCase ? "Loaded the five-order sales case." : "Explore the sample, or sign in to save and reopen your own work.");
   const [busy, setBusy] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(initialResetToken !== null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [connectionOptions, setConnectionOptions] = useState<{ mode: AccountMode; email?: string; token?: string }>({ mode: initialResetToken !== null ? "reset" : "login", token: initialResetToken ?? undefined });
-  const [tourStep, setTourStep] = useState<number | null>(initialResetToken !== null ? null : 0);
+  const [tourStep, setTourStep] = useState<number | null>(initialResetToken !== null || startsWithSalesCase ? null : 0);
   const tourDialog = useDialogFocus(tourStep !== null, () => setTourStep(null));
   const [apiStatus, setApiStatus] = useState("not checked");
   const lifecycleOperation = useRef(false);
@@ -183,6 +187,17 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
     });
   }
 
+  function openSalesCase() {
+    if (auth.live || combinedBusy) return;
+    jobs.reset();
+    workspace.reset("sales-replay");
+    transformations.reset();
+    transformations.setOperation("drop_duplicates");
+    setActiveSection("overview");
+    setNotice("Loaded the five-order sales case.");
+    requestAnimationFrame(() => document.getElementById("sales-case-title")?.focus());
+  }
+
   function selectProject(projectId: number) {
     try {
       auth.selectProject(projectId);
@@ -261,12 +276,14 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
     } catch (error) { setNotice(describeApiError(error)); } finally { setBusy(false); }
   }
 
-  async function upload(file?: File) {
+  async function upload(file?: File, options?: CsvImportOptions) {
     if (!file) return;
+    if (!options && file.name.toLowerCase().endsWith(".csv")) { setCsvFile(file); return; }
+    setCsvFile(null);
     if (auth.live && !auth.project) { setNotice("Create a project before uploading a dataset."); return; }
     setBusy(true); jobs.reset(); transformations.reset(); setNotice("Uploading and validating the dataset…");
     try {
-      const result = await workspace.upload(file, auth.project?.id || null, jobs.track);
+      const result = await workspace.upload(file, auth.project?.id || null, jobs.track, options);
       setNotice(result.mode === "live" ? "Your dataset is saved and ready to explore." : "CSV preview loaded. Sign in to save and process the full dataset.");
       setActiveSection("datasets");
     } catch (error) { setNotice(describeApiError(error)); } finally { setBusy(false); }
@@ -325,11 +342,20 @@ export function App({ initialResetToken = null }: { initialResetToken?: string |
       <div className="notice" role="status" aria-live="polite"><span aria-hidden="true">i</span>{notice}</div>
       {auth.live ? <WorkspacePicker projects={auth.projects} projectId={auth.project?.id ?? null} datasets={workspace.datasets} datasetId={workspace.dataset?.id ?? null} loading={workspace.catalogLoading} error={workspace.catalogError} busy={combinedBusy} onProject={selectProject} onDataset={(datasetId) => void openSavedDataset(datasetId)} onRefresh={() => void refreshWorkspace()} onCreateProject={() => void createWorkspace()} onDeleteProject={() => { if (auth.project) setDeletionTarget({ scope: "project", id: auth.project.id, name: auth.project.name }); }} onDeleteDataset={() => { if (workspace.dataset) setDeletionTarget({ scope: "dataset", id: workspace.dataset.id, name: workspace.dataset.original_filename }); }} /> : null}
       <section className="dataset-strip" aria-label="Current dataset"><div className="dataset-identity"><span className="dataset-icon"><WorkspaceIcon name="datasets" size={18} /></span><strong title={workspace.datasetName}>{workspace.datasetName}</strong><span className="status-pill">{workspace.dataset ? `Revision ${workspace.dataset.version}` : "Local preview"}</span></div><button className="text-button" onClick={() => setActiveSection(activeSection === "transformations" ? "datasets" : "transformations")}>{activeSection === "transformations" ? "Inspect dataset" : "View transformations"}<WorkspaceIcon name="chevron" size={15} /></button></section>
+      {!auth.live && activeSection === "overview" && (workspace.salesReplay
+        ? <SalesReplayCase rows={workspace.rows} busy={combinedBusy} canUndo={transformations.localSnapshots.length > 0}
+            onRemove={() => { transformations.applyDemoOperation("drop_duplicates", {}); setNotice("Removed duplicate rows from the sales case."); }}
+            onUndo={undoTransformation} />
+        : <section className="sales-case-entry" aria-label="Sales case study">
+            <p>Which sales channel leads after removing a duplicate order?</p>
+            <button className="secondary" disabled={combinedBusy} onClick={openSalesCase}>Replay sales case</button>
+          </section>)}
       {content}
       <footer className="workspace-footer"><div className="footer-summary"><WorkspaceIcon name="datasets" size={20} /><div><strong>{rowCount.toLocaleString("en-US")} {workspace.dataset ? "rows" : "preview rows"} <span>·</span> {columnCount} columns</strong><span>{workspace.dataset ? "Saved in your account" : "Local preview · up to 100 rows · local changes only"}</span></div></div><button className="primary" disabled={combinedBusy || transformations.undoNeedsRecovery} onClick={exportDataset}><WorkspaceIcon name="download" size={17} />{workspace.dataset ? "Export current version" : "Export preview CSV (up to 100 rows)"}</button></footer>
     </main>
     {connectionOpen ? <ConnectionPanel busy={auth.busy} initialMode={connectionOptions.mode} initialEmail={connectionOptions.email} resetToken={connectionOptions.token} onClose={() => { setConnectionOpen(false); setConnectionOptions({ mode: "login" }); if (auth.live) accountButton.current?.focus(); }} onSubmit={connect} onPasswordReset={passwordResetComplete} /> : null}
     {accountOpen && auth.live ? <AccountPanel busy={combinedBusy} onClose={() => setAccountOpen(false)} onSignOut={disconnect} onResetPassword={(email) => openSignIn("forgot", email)} onDeleteAccount={(profile) => { setAccountOpen(false); setDeletionTarget({ scope: "account", name: profile.email }); }} /> : null}
+    {csvFile ? <CsvImportDialog file={csvFile} onClose={() => setCsvFile(null)} onConfirm={(options) => void upload(csvFile, options)} /> : null}
     {deletionTarget ? <DeleteResourceDialog target={deletionTarget} onClose={closeDeletion} onDelete={deleteResource} /> : null}
     {tourStep !== null ? <div className="tour-backdrop" role="presentation"><section ref={tourDialog} tabIndex={-1} className="tour-dialog" role="dialog" aria-modal="true" aria-labelledby="tour-title"><span className="tour-progress">{tourStep + 1} of {TOUR_STEPS.length}</span><h2 id="tour-title">{TOUR_STEPS[tourStep].title}</h2><p>{TOUR_STEPS[tourStep].body}</p><div className="tour-dots" aria-hidden="true">{TOUR_STEPS.map((_, index) => <span key={index} className={index === tourStep ? "active" : ""} />)}</div><div className="button-row"><button className="secondary" onClick={() => setTourStep(null)}>Skip tour</button><button className="primary" data-dialog-initial-focus="true" onClick={() => setTourStep(tourStep === TOUR_STEPS.length - 1 ? null : tourStep + 1)}>{tourStep === TOUR_STEPS.length - 1 ? "Explore DataFlow" : "Next"}</button></div></section></div> : null}
   </div>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLocalOperation, buildApiParameters, calculateQuality, exportCsvText, parseCsvText } from "./data-utils";
+import { applyLocalOperation, buildApiParameters, calculateQuality, exportCsvText, parseCsvText, previewCsvSample, suggestCsvOptions } from "./data-utils";
 
 const rows = [
   { order_id: 1, total: 10 },
@@ -104,5 +104,51 @@ describe("data workspace utilities", () => {
   it("refuses to export invalid numeric results as plausible values", () => {
     expect(() => exportCsvText([{ total: Number.NaN }], ["total"])).toThrow("finite numbers");
     expect(() => exportCsvText([{ total: Number.POSITIVE_INFINITY }], ["total"])).toThrow("finite numbers");
+  });
+});
+
+describe("CSV import settings", () => {
+  it("preserves independent store codes and parses the Brazilian total in preview and local import", () => {
+    const sample = { text: "\uFEFFloja;valor\r\n0012;19,90\r\n12;10,25\r\n", truncated: false };
+    const options = suggestCsvOptions(sample);
+    expect(options).toEqual({ delimiter: ";", decimal: ",", text_columns: ["loja"] });
+    const result = parseCsvText(sample.text, options);
+    expect(result).toEqual([{ loja: "0012", valor: 19.9 }, { loja: "12", valor: 10.25 }]);
+    expect(result.reduce((sum, row) => sum + Number(row.valor), 0)).toBeCloseTo(30.15);
+    expect(previewCsvSample(sample, options).rows).toEqual(result);
+  });
+
+  it("uses explicit choices with tab, escaped delimiters, literal NA and quoted numerics", () => {
+    const sample = { text: 'id\tvalue\tnote\n"001"\t"1,20"\t"a\t""b"""\nNA\t2,00\t"two\nlines"\n\t\tlast', truncated: false };
+    const options = suggestCsvOptions(sample);
+    expect(options.delimiter).toBe("\t");
+    expect(parseCsvText(sample.text, options)).toEqual([
+      { id: "001", value: 1.2, note: 'a\t"b"' },
+      { id: "NA", value: 2, note: "two\nlines" },
+      { id: null, value: null, note: "last" },
+    ]);
+  });
+
+  it("lets users change the numeric interpretation or explicitly preserve text", () => {
+    const sample = { text: "id,amount,ok\n12,1.25,true\n0008,10,FALSE", truncated: false };
+    const options = suggestCsvOptions(sample);
+    expect(options.text_columns).toEqual(["id"]);
+    const result = previewCsvSample(sample, { ...options, text_columns: ["amount"] });
+    expect(result.rows).toEqual([{ id: 12, amount: "1.25", ok: true }, { id: 8, amount: "10", ok: false }]);
+  });
+
+  it("limits preview to complete records, tolerating a byte boundary inside a quoted field", () => {
+    const sample = { text: 'id;note\n1;"two\nlines"\n2;"partial', truncated: true };
+    expect(previewCsvSample(sample, suggestCsvOptions(sample)).rows).toEqual([{ id: 1, note: "two\nlines" }]);
+    const header = { text: "id;note\n1;very long text", truncated: true };
+    expect(previewCsvSample(header, suggestCsvOptions(header))).toEqual({ columns: ["id", "note"], rows: [] });
+    const many = { text: "id\n" + Array.from({ length: 12 }, (_, n) => n + 1).join("\n"), truncated: false };
+    expect(previewCsvSample(many, suggestCsvOptions(many)).rows).toHaveLength(8);
+  });
+
+  it("flags malformed rows and protects identifiers outside JavaScript's safe integer range", () => {
+    const sample = { text: "id,note\n9007199254740993,ok", truncated: false };
+    expect(suggestCsvOptions(sample).text_columns).toEqual(["id"]);
+    expect(() => previewCsvSample({ ...sample, text: sample.text + "\n1,2,3" }, suggestCsvOptions(sample))).toThrow("3 fields; expected 2");
   });
 });
