@@ -88,3 +88,31 @@ test("expanded chart values reflow at 320 CSS pixels and with emulated 200 perce
   await expect(table).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("chart-values-zoom-200.png"), fullPage: true });
 });
+
+test("the sales comparison fits a narrow screen and keeps keyboard focus through cleanup and undo", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/?case=sales-replay");
+  const sales = page.getByRole("region", { name: "Which sales channel leads?" });
+  const table = sales.getByRole("table", { name: "Recorded order value by channel" });
+  await expect(table.getByRole("columnheader")).toHaveText(["Channel", "Original", "Current"]);
+  const retail = table.getByRole("row", { name: /Retail/ });
+  await expect(retail.getByRole("rowheader")).toHaveText("Retail");
+  await expect(table.getByRole("rowheader", { name: "Online" })).toBeVisible();
+  const bounds = await table.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(321);
+
+  const remove = sales.getByRole("button", { name: "Remove duplicate sale" });
+  const undo = sales.getByRole("button", { name: "Undo last change" });
+  // The heading is a programmatic focus target for visitors opening the case from the workspace.
+  await sales.getByRole("heading").focus();
+  await page.keyboard.press("Tab");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(undo).toBeFocused();
+  await expect(retail.getByRole("cell").last()).toHaveText(/899,90/);
+  await page.keyboard.press("Space");
+  await expect(remove).toBeFocused();
+  await expect(retail.getByRole("cell").last()).toHaveText(/1\.799,80/);
+});

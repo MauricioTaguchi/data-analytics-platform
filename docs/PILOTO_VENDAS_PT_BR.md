@@ -13,6 +13,6 @@ Você recebeu um pequeno lote de vendas. A gestão quer saber qual canal deve de
 3. Qual canal você destacaria agora? Informe a diferença em reais e explique como os valores ausentes afetam a conclusão. Se for apresentar um valor médio, diga quais vendas entram na conta.
 4. Volte ao estado inicial. O que na tela confirma que conseguiu? Em qual etapa ficou em dúvida ou precisou de ajuda?
 
-Se você participa da revisão técnica, reproduza os totais por um segundo caminho usando o [CSV original](sample-data/sales-replay.csv). Pode usar planilha ou código. Conte quais números comparou e como verificou que voltou aos dados iniciais.
+Se você participa da revisão técnica, reproduza os totais por um segundo caminho usando o [CSV original](../frontend/src/samples/sales-replay.csv). Pode usar planilha ou código. Conte quais números comparou e como verificou que voltou aos dados iniciais.
 
 Se participar da avaliação de acessibilidade, use o aparelho ou a tecnologia assistiva que utiliza habitualmente. Tente consultar os valores do gráfico e repetir a decisão. Diga qual informação foi fácil ou difícil de encontrar e, se usar leitor de tela, o que ele anunciou. Ao terminar, retorne a quem fez o convite.

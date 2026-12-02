@@ -36,7 +36,7 @@ Share the [Portuguese invitation and participant task sheet](PILOTO_VENDAS_PT_BR
 Start with one analyst and one engineer who have not been coached through the tasks. These two sessions are formative feedback, not a representative study. Ask them to think aloud; do not explain which controls to use. Record help as assistance rather than an independent success.
 
 1. Open the sample, explain what a row represents and identify the limits of the demonstration.
-2. In the complete local application, import [sales-replay.csv](sample-data/sales-replay.csv), choose the highest-value channel, preview duplicate removal, apply it and reassess the decision.
+2. In the complete local application, import [sales-replay.csv](../frontend/src/samples/sales-replay.csv), choose the highest-value channel, preview duplicate removal, apply it and reassess the decision.
 3. Explain why the two distinct monitor orders remain and how the missing amount affects the total and mean. Use the [case study](SALES_REPLAY_CASE.md) as the observer's answer key, not a participant script.
 4. Undo the change, generate a report and reopen the project after signing in again. Compare exported values with the source.
 5. Delete an eligible test dataset or project using the confirmation flow. Explain what remains in audit history or backups. Use another disposable account to review account deletion; do not delete the observer's account.
