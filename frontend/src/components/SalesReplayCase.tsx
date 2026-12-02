@@ -46,11 +46,13 @@ export function SalesReplayCase({ rows, busy, canUndo, onRemove, onUndo }: Props
   useEffect(() => {
     if (busy || !focusAfterChange.current) return;
     const target = focusAfterChange.current === "remove" ? removeButton.current : undoButton.current;
-    if (!target || target.disabled) return;
+    if (!target) return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (active === document.body || active === removeButton.current || active === undoButton.current) {
-        target.focus();
+      if (!active || active === document.body || active === document.documentElement
+        || active === removeButton.current || active === undoButton.current) {
+        if (!target.disabled) target.focus();
+        else if (!undoButton.current?.disabled) undoButton.current?.focus();
       }
       focusAfterChange.current = null;
     });
