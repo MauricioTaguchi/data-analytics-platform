@@ -2,6 +2,7 @@
 httpx==0.29.0
 mypy==1.14.1
 pip-audit==2.10.1
+pypdf==7.2.0
 pytest==8.3.4
 pytest-cov==6.0.0
 ruff==0.17.6
