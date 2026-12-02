@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLocalOperation, buildApiParameters, calculateQuality, exportCsvText, parseCsvText, previewCsvSample, suggestCsvOptions } from "./data-utils";
+import { applyLocalOperation, buildApiParameters, calculateQuality, exportCsvText, parseCsvText, parseCsvImport, previewCsvSample, suggestCsvOptions } from "./data-utils";
 
 const rows = [
   { order_id: 1, total: 10 },
@@ -144,6 +144,24 @@ describe("CSV import settings", () => {
     expect(previewCsvSample(header, suggestCsvOptions(header))).toEqual({ columns: ["id", "note"], rows: [] });
     const many = { text: "id\n" + Array.from({ length: 12 }, (_, n) => n + 1).join("\n"), truncated: false };
     expect(previewCsvSample(many, suggestCsvOptions(many)).rows).toHaveLength(8);
+  });
+
+  it("keeps literal NA identifiers while omitting pandas missing values from numeric inference", () => {
+    const sample = { text: "loja;valor\n001;1,25\nNA;NA\nNULL;2,50\n003;N/A\nN/A;NaN", truncated: false };
+    const options = suggestCsvOptions(sample);
+    const expected = [
+      { loja: "001", valor: 1.25 }, { loja: "NA", valor: null }, { loja: "NULL", valor: 2.5 },
+      { loja: "003", valor: null }, { loja: "N/A", valor: null },
+    ];
+    expect(previewCsvSample(sample, options).rows).toEqual(expected);
+    expect(parseCsvImport(sample.text, options).rows).toEqual(expected);
+  });
+
+  it("preserves the schema of an empty dataset", () => {
+    const sample = { text: "loja;valor\n", truncated: false };
+    const options = suggestCsvOptions(sample);
+    expect(previewCsvSample(sample, options)).toEqual({ columns: ["loja", "valor"], rows: [] });
+    expect(parseCsvImport(sample.text, options)).toEqual({ columns: ["loja", "valor"], rows: [] });
   });
 
   it("flags malformed rows and protects identifiers outside JavaScript's safe integer range", () => {

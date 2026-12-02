@@ -15,7 +15,7 @@ import {
   type Dataset,
   type JobStatus,
 } from "../api-client";
-import { parseCsvText, type CsvImportOptions, type DataRow } from "../data-utils";
+import { parseCsvImport, parseCsvText, type CsvImportOptions, type DataRow } from "../data-utils";
 
 export const SAMPLE_ROWS: DataRow[] = [
   { order_id: 100001, order_date: "2024-01-02", customer: "Ana Silva", product: "Notebook Pro", category: "Computers", total: 5299, channel: "Online", state: "SP" },
@@ -135,8 +135,8 @@ export function useDatasetUpload(projectId: number | null = null) {
         if (!file.name.toLowerCase().endsWith(".csv")) throw new Error("Local mode accepts CSV files. Connect the API for Excel, JSON, or Parquet.");
         const text = await file.text();
         controller.signal.throwIfAborted();
-        const parsed = parseCsvText(text, csvOptions);
-        setDataset(null); setSchemaColumns(null); setRows(parsed); setDatasetName(file.name);
+        const parsed = csvOptions ? parseCsvImport(text, csvOptions) : { columns: null, rows: parseCsvText(text) };
+        setDataset(null); setSchemaColumns(parsed.columns); setRows(parsed.rows); setDatasetName(file.name);
         setWorkflowStatus("success");
         return { mode: "local" as const };
       }
