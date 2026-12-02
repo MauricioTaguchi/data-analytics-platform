@@ -44,7 +44,7 @@ export function SalesReplayCase({ rows, busy, canUndo, onRemove, onUndo }: Props
   const { duplicateCount } = calculateQuality(rows);
   return <section className="panel sales-case" aria-labelledby="sales-case-title">
     <h2 id="sales-case-title" tabIndex={-1}>Which sales channel leads?</h2>
-    <p>Compare the value of recorded orders. Order 100002 was imported twice. Orders 100003 and 100005 are separate monitor purchases.</p>
+    <p>Each row represents an order. Inspect the order IDs and recorded amounts below to decide which sales to count.</p>
     {current ? <>
       <table>
         <caption>Recorded order value by channel</caption>
