@@ -45,6 +45,7 @@ liveTest("authenticated workflow persists transformations and undo before report
     (response) => /\/datasets\/project\/\d+$/.test(response.url()) && response.request().method() === "POST",
   );
   await uploadInput.setInputFiles(path.resolve("../docs/sample-data/sales.csv"));
+  await page.getByRole("button", { name: "Import CSV", exact: true }).click();
   const uploadResponse = await uploadResponsePromise;
   expect(uploadResponse.status(), await uploadResponse.text()).toBe(202);
   const { dataset_id: datasetId } = await uploadResponse.json();

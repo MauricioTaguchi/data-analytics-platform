@@ -1,6 +1,6 @@
 import axios, { type InternalAxiosRequestConfig } from "axios";
 
-import type { DataRow } from "./data-utils";
+import type { CsvImportOptions, DataRow } from "./data-utils";
 
 
 const LOCAL_API_URL = "http://localhost:8000/api/v1";
@@ -323,6 +323,7 @@ export async function listDatasets(projectId: number, signal?: AbortSignal) {
 
 type UploadOptions = {
   taskId: string;
+  csvOptions?: CsvImportOptions;
   signal?: AbortSignal;
   onProgress?: (progress: number) => void;
 };
@@ -331,6 +332,7 @@ export async function uploadDataset(projectId: number, file: File, options: Uplo
   requirePositiveId(projectId, "Project ID");
   const form = new FormData();
   form.append("file", file);
+  if (options.csvOptions) form.append("csv_options", JSON.stringify(options.csvOptions));
   const response = await apiClient.post<{ dataset_id: number; task_id: string; status: string }>(
     `/datasets/project/${projectId}`,
     form,
