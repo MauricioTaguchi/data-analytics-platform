@@ -17,6 +17,10 @@ import {
 } from "../api-client";
 import { parseCsvText, type DataRow } from "../data-utils";
 
+import { SALES_REPLAY_ROWS } from "../sales-replay";
+
+export type DemoSample = "sample" | "sales-replay";
+
 export const SAMPLE_ROWS: DataRow[] = [
   { order_id: 100001, order_date: "2024-01-02", customer: "Ana Silva", product: "Notebook Pro", category: "Computers", total: 5299, channel: "Online", state: "SP" },
   { order_id: 100002, order_date: "2024-01-02", customer: "John Santos", product: "Office Chair", category: "Furniture", total: 899.9, channel: "Retail", state: "RJ" },
@@ -37,11 +41,12 @@ function resultIdentifier(result: Record<string, unknown> | null | undefined, ke
 
 export type WorkflowStatus = "idle" | "running" | "success" | "failure" | "cancelled";
 
-export function useDatasetUpload(projectId: number | null = null) {
+export function useDatasetUpload(projectId: number | null = null, initialSample: DemoSample = "sample") {
+  const [salesReplay, setSalesReplay] = useState(initialSample === "sales-replay");
   const [dataset, setDataset] = useState<Dataset | null>(null);
-  const [rows, setRows] = useState<DataRow[]>(SAMPLE_ROWS);
+  const [rows, setRows] = useState<DataRow[]>(salesReplay ? SALES_REPLAY_ROWS : SAMPLE_ROWS);
   const [schemaColumns, setSchemaColumns] = useState<string[] | null>(null);
-  const [datasetName, setDatasetName] = useState("sales_sample.csv");
+  const [datasetName, setDatasetName] = useState(salesReplay ? "sales-replay.csv" : "sales_sample.csv");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
@@ -87,14 +92,16 @@ export function useDatasetUpload(projectId: number | null = null) {
     return controller;
   }, []);
 
-  const reset = useCallback(() => {
+  const reset = useCallback((sample: DemoSample = "sample") => {
     uploadController.current?.abort();
     uploadController.current = null;
     activeTaskId.current = null;
     setDataset(null);
     setSchemaColumns(null);
-    setRows(SAMPLE_ROWS.map((row) => ({ ...row })));
-    setDatasetName("sales_sample.csv");
+    setSalesReplay(sample === "sales-replay");
+    const sourceRows = sample === "sales-replay" ? SALES_REPLAY_ROWS : SAMPLE_ROWS;
+    setRows(sourceRows.map((row) => ({ ...row })));
+    setDatasetName(sample === "sales-replay" ? "sales-replay.csv" : "sales_sample.csv");
     setUploadPhase("idle");
     setUploadProgress(0);
     setWorkflowStatus("idle");
@@ -109,6 +116,7 @@ export function useDatasetUpload(projectId: number | null = null) {
       const [current, preview] = await Promise.all([fetchDataset(datasetId, controller.signal), fetchDatasetPreview(datasetId, controller.signal)]);
       controller.signal.throwIfAborted();
       if (current.project_id !== undefined && current.project_id !== projectId) throw new Error("This dataset does not belong to the selected project.");
+      setSalesReplay(false);
       setDataset(current); setSchemaColumns(preview.columns); setRows(preview.rows); setDatasetName(current.original_filename);
       setWorkflowStatus("idle");
       return current;
@@ -136,6 +144,7 @@ export function useDatasetUpload(projectId: number | null = null) {
         const text = await file.text();
         controller.signal.throwIfAborted();
         const parsed = parseCsvText(text);
+        setSalesReplay(false);
         setDataset(null); setSchemaColumns(null); setRows(parsed); setDatasetName(file.name);
         setWorkflowStatus("success");
         return { mode: "local" as const };
@@ -171,6 +180,7 @@ export function useDatasetUpload(projectId: number | null = null) {
       const preview = await fetchDatasetPreview(current.id, controller.signal);
       controller.signal.throwIfAborted();
       setDataset(current); setSchemaColumns(preview.columns); setRows(preview.rows); setDatasetName(current.original_filename);
+      setSalesReplay(false);
       setCatalogAttempt((attempt) => attempt + 1);
       const profileTaskId = crypto.randomUUID();
       activeTaskId.current = profileTaskId;
@@ -247,7 +257,7 @@ export function useDatasetUpload(projectId: number | null = null) {
   }, [uploadPhase]);
 
   return {
-    dataset, setDataset, rows, setRows, datasetName, columns, upload, refresh, reset,
+    dataset, setDataset, rows, setRows, datasetName, columns, upload, refresh, reset, salesReplay,
     uploadPhase, uploadProgress, cancelUpload, workflowStatus, datasets, catalogLoading, catalogError,
     openDataset, reloadCatalog: () => setCatalogAttempt((attempt) => attempt + 1),
   };

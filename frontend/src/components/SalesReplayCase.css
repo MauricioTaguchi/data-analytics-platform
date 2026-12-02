@@ -1,0 +1,26 @@
+.sales-case-entry, .sales-case {
+  margin: 14px 0;
+}
+.sales-case-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.sales-case-entry p, .sales-case p:last-child { margin: 0; }
+.sales-case { padding: 18px; }
+.sales-case h2 { font-size: 19px; margin: 0 0 8px; }
+.sales-case h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.sales-case p, .sales-case-entry p { font-size: 14px; line-height: 1.5; }
+.sales-case table { width: 100%; min-width: 0; max-width: 620px; font-variant-numeric: tabular-nums; }
+.sales-case caption { text-align: left; color: var(--text); font-size: 13px; font-weight: 650; padding-bottom: 8px; }
+.sales-case th, .sales-case td { font-size: 13px; padding: 9px 6px; white-space: normal; }
+.sales-case td, .sales-case th[scope="col"]:not(:first-child) { text-align: right; }
+.sales-case th[scope="row"] { background: transparent; }
+.sales-case-result { margin: 14px 0 2px; font-weight: 650; color: var(--text); }
+.sales-case-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -2,7 +2,7 @@
 
 A sales manager wants to highlight the channel with the highest recorded order value. Retail appears to lead in this five-row batch. One row, however, was imported twice.
 
-The [example CSV](sample-data/sales-replay.csv) is a **synthetic extract**. It starts with orders `100002` through `100004` from [sales.csv](sample-data/sales.csv), repeats `100002`, and adds a second monitor purchase (`100005`). The notebook order `100001` is outside this batch. Amounts in this exercise are in BRL.
+The [example CSV](../frontend/src/samples/sales-replay.csv) is a **synthetic extract**. It starts with orders `100002` through `100004` from [sales.csv](sample-data/sales.csv), repeats `100002`, and adds a second monitor purchase (`100005`). The notebook order `100001` is outside this batch. Amounts in this exercise are in BRL.
 
 ## Decide which records to keep
 
@@ -26,7 +26,11 @@ Highlight **Online**, which leads by BRL 498.10 on known amounts in this batch. 
 
 ## Reproduce in DataFlow
 
-1. [Run the complete platform](../README.md#run-the-complete-platform) and upload the [example CSV](sample-data/sales-replay.csv) in **Datasets**.
+[Replay the sales case in the public demo](https://mauriciotaguchi.com.br/demos/dataflow/?case=sales-replay), or select **Replay sales case** on the demo overview. Compare the original and current channel totals, remove the duplicate sale, and undo the change. All changes stay in browser memory.
+
+To reproduce the case with a saved dataset:
+
+1. [Run the complete platform](../README.md#run-the-complete-platform) and upload the [example CSV](../frontend/src/samples/sales-replay.csv) in **Datasets**.
 2. In **Dashboards**, group by `channel`, choose `total` as the measure and `sum` as the aggregation. Compare the chart with the **Before cleanup** column.
 3. In **Transformations**, choose **Remove duplicates**, preview the impact, then apply. The operation compares all columns. Five rows become four.
 4. Rebuild the chart on the updated dataset to confirm Online leads. Undo the transformation and rebuild to recover the original totals.
