@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { calculateQuality, type DataRow } from "../data-utils";
 import { SALES_REPLAY_ROWS } from "../sales-replay";
 import { buildLocalChartData } from "./DashboardWorkspace";
@@ -38,10 +38,25 @@ type Props = {
 export function SalesReplayCase({ rows, busy, canUndo, onRemove, onUndo }: Props) {
   const removeButton = useRef<HTMLButtonElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
+  const focusAfterChange = useRef<"remove" | "undo" | null>(null);
   const comparable = rows.length > 0 && "total" in rows[0] && "channel" in rows[0];
   const current = comparable ? channelTotals(rows) : null;
   const channels = [...new Set([...original.totals.keys(), ...(current?.totals.keys() ?? [])])];
   const { duplicateCount } = calculateQuality(rows);
+  useEffect(() => {
+    if (busy || !focusAfterChange.current) return;
+    const target = focusAfterChange.current === "remove" ? removeButton.current : undoButton.current;
+    if (!target || target.disabled) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active === document.body || active === removeButton.current || active === undoButton.current) {
+        target.focus();
+      }
+      focusAfterChange.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [busy, canUndo, comparable, duplicateCount]);
+
   return <section className="panel sales-case" aria-labelledby="sales-case-title">
     <h2 id="sales-case-title" tabIndex={-1}>Which sales channel leads?</h2>
     <p>Each row represents an order. Inspect the order IDs and recorded amounts below to decide which sales to count.</p>
@@ -58,12 +73,12 @@ export function SalesReplayCase({ rows, busy, canUndo, onRemove, onUndo }: Props
     </> : <p>Undo your last change to restore the channel and total columns for this comparison.</p>}
     <div className="sales-case-actions">
       <button ref={removeButton} className="primary" disabled={busy || !comparable || !duplicateCount} onClick={() => {
+        focusAfterChange.current = "undo";
         onRemove();
-        requestAnimationFrame(() => undoButton.current?.focus());
       }}>Remove duplicate {duplicateCount > 1 ? "sales" : "sale"}</button>
       <button ref={undoButton} className="secondary" disabled={busy || !canUndo} onClick={async () => {
+        focusAfterChange.current = "remove";
         await onUndo();
-        requestAnimationFrame(() => { if (!removeButton.current?.disabled) removeButton.current?.focus(); });
       }}>Undo last change</button>
     </div>
   </section>;
