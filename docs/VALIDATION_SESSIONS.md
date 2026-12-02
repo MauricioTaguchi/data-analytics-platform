@@ -31,6 +31,8 @@ For each finding record an ID, severity, exact steps, expected/actual results, a
 
 ## Usability pilot
 
+Share the [Portuguese invitation and participant task sheet](PILOTO_VENDAS_PT_BR.md) separately from the observer materials. It links directly to the isolated sales sample. The sample is sufficient for the decision, cleanup and undo tasks. Use the local full application for upload, report generation, reopening and deletion.
+
 Start with one analyst and one engineer who have not been coached through the tasks. These two sessions are formative feedback, not a representative study. Ask them to think aloud; do not explain which controls to use. Record help as assistance rather than an independent success.
 
 1. Open the sample, explain what a row represents and identify the limits of the demonstration.
@@ -41,6 +43,12 @@ Start with one analyst and one engineer who have not been coached through the ta
 6. Ask which instruction, state or error was unclear and what information was needed to trust the result.
 
 For each task record: participant pseudonym, task ID, start/end, independent completion, assistance, incorrect decisions, errors, questions, accessibility setup and finding IDs. Measure elapsed time from task presentation to the correct result. A failed task remains a failure even if the observer later demonstrates the solution.
+
+Copy the following record into a private note for each session. Leave unobserved tasks blank. Record a separate decision on anonymous publication before using the results in the portfolio.
+
+| Session code and role | Reviewed commit and setup | Consent and retention agreed | Task | Outcome (independent / assisted / incomplete) | Elapsed time | Answer, difficulty or assistance | Fix and retest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | |
 
 ## Accessibility and device checks
 
