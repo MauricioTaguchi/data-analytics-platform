@@ -30,3 +30,23 @@ SELECT activity_id, activity_pt, nominal_revenue_change_pct, sales_volume_change
 FROM read_csv_auto('docs/sample-data/ibge-retail-2025.csv')
 WHERE nominal_revenue_change_pct > 0 AND sales_volume_change_pct < 0;
 ```
+
+## Did the annual pattern persist through 2025?
+
+For books, newspapers, magazines and stationery, nominal revenue rose while sales volume fell in **six of 12 months** against the same month a year earlier. The qualifying months were January, February, April, June, September and December. January–February was the longest uninterrupted stretch. In five months both measures rose, and in March both fell (revenue −2.2%, volume −7.9%). March illustrates why a positive gap alone would misclassify a month. [Explore the monthly comparison](https://mauriciotaguchi.com.br/case-studies/brazil-retail.html#retail-monthly-title)
+
+| Same-month change vs 2024 | October 2025 | November 2025 | December 2025 |
+| --- | ---: | ---: | ---: |
+| Nominal revenue | +6.1% | +11.3% | +3.0% |
+| Sales volume | +1.0% | +6.0% | −1.6% |
+
+A buyer considering a general stock cut based on the annual volume decline would have missed five months of volume growth. Check units, realized prices and stockouts for comparable titles and stores during the six qualifying months before setting the next order. The national rates describe the sector as a whole. Store-level evidence can guide order quantities for individual products.
+
+**Source and release dates.** The monthly rates use one IBGE SIDRA snapshot retrieved on 2 December 2026. Table 8882, variable 11709 compares the month with the same month in the preceding year. The selection uses Brazil (N1), activity 103156, and index types 56733 (nominal revenue) and 56734 (sales volume). The fixed annual release above and the newer SIDRA snapshot can differ at monthly precision. For the annual cross-check, the December year-to-date value (variable 11710) in the snapshot agrees with the original release on both measures, +4.8% and −0.9%. Using the published year-to-date rates preserves the different weight each month carries in the annual result. [SIDRA table 8882](https://sidra.ibge.gov.br/tabela/8882) · [Official API query](https://servicodados.ibge.gov.br/api/v3/agregados/8882/periodos/202501-202512/variaveis/11709%7C11710?localidades=N1%5Ball%5D&classificacao=11046%5B56733,56734%5D%7C85%5B103156%5D) · [Frozen API response](sample-data/ibge-sidra-8882-books-2025.json) · [All 12 monthly observations](sample-data/ibge-books-monthly-2025.csv)
+
+**Reproduction.** From the repository root, run the standard-library script to check the source checksum, verify year-end values against the annual extract, and rebuild the monthly CSV. Add `--check-live` to compare the reviewed series with the current IBGE API. A subsequent revision will be reported before any output is written.
+
+```sh
+python docs/sample-data/reproduce_ibge_books.py > /tmp/ibge-books-monthly-2025.csv
+diff -u docs/sample-data/ibge-books-monthly-2025.csv /tmp/ibge-books-monthly-2025.csv
+```
