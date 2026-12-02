@@ -4,11 +4,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.core.cache import CacheService
 from app.db.session import SessionLocal
 from app.models.dataset import Dataset
 from app.models.transformation import Transformation
 from app.services.dataset_service import DatasetService
+from app.services.engines import ResourcePolicy, SnapshotRef
+from app.services.engines.runner import run_inspection, run_profile
+from app.core.config import settings
+from app.services.artifact_service import ArtifactService
 from app.services.job_service import (
     CANCELLATION_JOB_STATUSES,
     JobCancellationRequested,
@@ -17,10 +20,33 @@ from app.services.job_service import (
     JobStateConflict,
 )
 from app.services.storage_service import storage
+from app.services.snapshot_service import SnapshotService
 from app.worker import celery_app
 
 
 logger = logging.getLogger("dataflow.jobs")
+
+
+def _validate_job_target(db, task_id: str, *, dataset_id=None, transformation_id=None, kind=None) -> None:
+    """Treat broker arguments as selectors, never as ownership authority."""
+    job = JobService.get(db, task_id)
+    if job is None:
+        raise JobStateConflict("The task has no durable job record.")
+    if kind is not None and job.kind != kind:
+        raise JobStateConflict("The task kind does not match its durable job.")
+    if dataset_id is not None and job.dataset_id != dataset_id:
+        raise JobStateConflict("The task arguments do not match the job's dataset.")
+    if transformation_id is not None:
+        if job.kind != "transformation":
+            raise JobStateConflict("The task kind does not match its durable job.")
+        transformation = db.query(Transformation).filter(Transformation.id == transformation_id).first()
+        if transformation is not None and (
+            job.transformation_id != transformation.id
+            or job.dataset_id != transformation.dataset_id
+            or job.owner_id != transformation.user_id
+            or transformation.task_id != task_id
+        ):
+            raise JobStateConflict("The task arguments do not match the job's transformation.")
 
 
 def _cancellation_pending(db, task_id: str) -> bool:
@@ -28,8 +54,29 @@ def _cancellation_pending(db, task_id: str) -> bool:
     return bool(job and job.status in CANCELLATION_JOB_STATUSES)
 
 
-def _retry_exhausted(task) -> bool:
-    return task.max_retries is not None and task.request.retries >= task.max_retries
+def _retry_exhausted(task, db) -> bool:
+    job = JobService.get(db, str(task.request.id))
+    return bool(
+        (task.max_retries is not None and task.request.retries >= task.max_retries)
+        or (job and job.attempt_count >= job.max_attempts)
+    )
+
+
+def _fail_transformation(db, transformation_id: int, error_message: str) -> None:
+    """Called only after acquiring the durable job's terminal-state fence."""
+    transformation = db.query(Transformation).filter(Transformation.id == transformation_id).first()
+    if transformation is None or transformation.status in {"completed", "undone"}:
+        return
+    if transformation.task_id:
+        job = JobService.get(db, transformation.task_id)
+        if job and job.attempt_token:
+            ArtifactService.abandon_attempt(db, job.task_id, job.attempt_token)
+    transformation.status = "failed"
+    transformation.error_message = error_message[:2_000]
+    dataset = db.query(Dataset).filter(Dataset.id == transformation.dataset_id).first()
+    if (dataset and dataset.version == transformation.expected_version
+            and dataset.stored_path == transformation.input_path):
+        dataset.status = "ready"
 
 
 def _lease_checkpoint(db, task_id: str, attempt_token: str) -> None:
@@ -57,6 +104,7 @@ def _recover_transformation_finalization(
     output_path: Path | None = None
     outcome = "failed"
     try:
+        _validate_job_target(recovery, task_id, transformation_id=transformation_id)
         job = JobService.get(recovery, task_id)
         transformation = (
             recovery.query(Transformation)
@@ -76,10 +124,11 @@ def _recover_transformation_finalization(
             job is not None
             and job.status == "SUCCESS"
             and transformation is not None
-            and transformation.status == "completed"
-            and dataset is not None
-            and dataset.stored_path == transformation.output_path
-            and dataset.version == transformation.expected_version + 1
+            and transformation.status in {"completed", "undone"}
+            and job.transformation_id == transformation.id
+            and job.dataset_id == transformation.dataset_id
+            and job.owner_id == transformation.user_id
+            and transformation.task_id == task_id
         ):
             recovery.rollback()
             return "completed"
@@ -116,6 +165,9 @@ def _recover_transformation_finalization(
                 and dataset.stored_path == transformation.input_path
             ):
                 dataset.status = "ready"
+        if output_path is not None:
+            ArtifactService.schedule_delete(recovery, output_path)
+        ArtifactService.abandon_attempt(recovery, task_id, attempt_token)
         recovery.commit()
     except Exception:
         recovery.rollback()
@@ -152,6 +204,7 @@ def import_dataset_task(self, dataset_id: int):
     attempt_token = uuid4().hex
     db = SessionLocal()
     try:
+        _validate_job_target(db, task_id, dataset_id=dataset_id, kind="import")
         job, acquired = JobService.start(
             db,
             task_id,
@@ -186,8 +239,15 @@ def import_dataset_task(self, dataset_id: int):
             stage="validating",
         )
         dataset_snapshot = SimpleNamespace(stored_path=str(dataset.stored_path))
+        manifest = SnapshotService.manifest(db, dataset_id, dataset_snapshot.stored_path)
+        manifest_identity = (manifest.sha256, manifest.size_bytes) if manifest else (None, None)
         db.commit()
-        dimensions = DatasetService.inspect_staged_dataset(dataset_snapshot)
+        dimensions = run_inspection(
+            SnapshotRef(Path(dataset_snapshot.stored_path)), ResourcePolicy.configured(),
+            checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
+            build_preview_cache=manifest is not None,
+            expected_sha256=manifest_identity[0], expected_size_bytes=manifest_identity[1],
+        )
         _lease_checkpoint(db, task_id, attempt_token)
         dataset = (
             db.query(Dataset)
@@ -204,6 +264,15 @@ def import_dataset_task(self, dataset_id: int):
             progress=80,
             stage="persisting",
         )
+        if dataset.stored_path != dataset_snapshot.stored_path:
+            raise ValueError("Dataset changed during import finalization.")
+        cache = dimensions.get("preview_cache")
+        if cache is not None:
+            manifest = SnapshotService.manifest(db, dataset_id, dataset_snapshot.stored_path, lock=True)
+            if manifest is None or manifest.availability != "AVAILABLE":
+                raise ValueError("The import snapshot is no longer available.")
+            manifest.preview_cache_json = cache["body"]
+            manifest.preview_cache_sha256 = cache["sha256"]
         dataset.row_count = dimensions["rows"]
         dataset.column_count = dimensions["columns"]
         dataset.status = "ready"
@@ -234,6 +303,8 @@ def import_dataset_task(self, dataset_id: int):
             cancelled.status = "cancelled"
             cancelled.deleted_at = datetime.now(timezone.utc)
             cancelled_path = Path(cancelled.stored_path)
+        if cancelled_path:
+            ArtifactService.schedule_delete(db, cancelled_path)
         db.commit()
         if cancelled_path:
             storage.delete(cancelled_path)
@@ -260,18 +331,20 @@ def import_dataset_task(self, dataset_id: int):
                 db.rollback()
                 return {"status": "superseded", "dataset_id": dataset_id}
             cancelled = db.query(Dataset).filter(Dataset.id == dataset_id).first()
-            cancelled_path: Path | None = None
+            cancelled_path = None
             if cancelled and cancelled.status not in {"ready", "profiled"}:
                 cancelled.status = "cancelled"
                 cancelled.deleted_at = datetime.now(timezone.utc)
                 cancelled_path = Path(cancelled.stored_path)
+            if cancelled_path:
+                ArtifactService.schedule_delete(db, cancelled_path)
             db.commit()
             if cancelled_path:
                 storage.delete(cancelled_path)
             return {"status": "cancelled", "dataset_id": dataset_id}
         retryable = db.query(Dataset).filter(Dataset.id == dataset_id).first()
         failed_path: Path | None = None
-        if _retry_exhausted(self):
+        if _retry_exhausted(self, db):
             transitioned = JobService.fail(
                 db,
                 task_id,
@@ -291,6 +364,8 @@ def import_dataset_task(self, dataset_id: int):
                 return {"status": "superseded", "dataset_id": dataset_id}
             if retryable:
                 retryable.status = "queued"
+        if failed_path:
+            ArtifactService.schedule_delete(db, failed_path)
         db.commit()
         if failed_path:
             storage.delete(failed_path)
@@ -311,6 +386,8 @@ def import_dataset_task(self, dataset_id: int):
         if failed:
             failed.status = "failed"
             failed_path = Path(failed.stored_path)
+        if failed_path:
+            ArtifactService.schedule_delete(db, failed_path)
         db.commit()
         if failed_path:
             storage.delete(failed_path)
@@ -332,7 +409,28 @@ def profile_dataset_task(self, dataset_id: int):
     task_id = str(self.request.id)
     attempt_token = uuid4().hex
     db = SessionLocal()
+    expected_version: int | None = None
+    input_path: str | None = None
+
+    def restore_ready() -> None:
+        # The caller already fenced the job. Never reset a newer operation's
+        # state when this attempt failed after its source snapshot changed.
+        if expected_version is not None and input_path is not None:
+            db.query(Dataset).filter(
+                Dataset.id == dataset_id,
+                Dataset.version == expected_version,
+                Dataset.stored_path == input_path,
+                Dataset.status == "profiling",
+                Dataset.deleted_at.is_(None),
+            ).update({Dataset.status: "ready"}, synchronize_session=False)
+
     try:
+        _validate_job_target(db, task_id, dataset_id=dataset_id, kind="profile")
+        identity = JobService.get(db, task_id)
+        if identity is None:
+            raise JobStateConflict("The profile task has no durable job record.")
+        owner_id = int(identity.owner_id)
+        JobService.lock_owner(db, owner_id)
         job, acquired = JobService.start(
             db,
             task_id,
@@ -342,9 +440,19 @@ def profile_dataset_task(self, dataset_id: int):
         if not acquired:
             return job.result_json or {"status": job.status.lower()}
         db.commit()
-        dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
-        if not dataset:
+        JobService.lock_owner(db, owner_id)
+        JobService.ensure_active(db, task_id, attempt_token=attempt_token)
+        dataset = (
+            db.query(Dataset)
+            .execution_options(populate_existing=True)
+            .filter(Dataset.id == dataset_id, Dataset.deleted_at.is_(None))
+            .with_for_update()
+            .first()
+        )
+        if dataset is None:
             raise ValueError("Dataset no longer exists.")
+        expected_version = int(dataset.version)
+        input_path = str(dataset.stored_path)
         if dataset.profile_json:
             result = {"status": "completed", "dataset_id": dataset.id, "cached": True}
             JobService.succeed(db, task_id, result, attempt_token=attempt_token)
@@ -360,19 +468,15 @@ def profile_dataset_task(self, dataset_id: int):
             progress=15,
             stage="reading",
         )
-        dataset_snapshot = SimpleNamespace(stored_path=str(dataset.stored_path))
+        dataset_snapshot = SimpleNamespace(stored_path=input_path)
         db.commit()
-        profile = DatasetService.build_profile(dataset_snapshot)
+        profile = run_profile(
+            SnapshotRef(Path(dataset_snapshot.stored_path)), ResourcePolicy.configured(),
+            checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
+        )
         JobService.ensure_result_size(profile, label="Dataset profile")
         _lease_checkpoint(db, task_id, attempt_token)
-        dataset = (
-            db.query(Dataset)
-            .execution_options(populate_existing=True)
-            .filter(Dataset.id == dataset_id)
-            .first()
-        )
-        if not dataset:
-            raise ValueError("Dataset no longer exists during profile finalization.")
+        JobService.lock_owner(db, owner_id)
         JobService.progress(
             db,
             task_id,
@@ -380,12 +484,24 @@ def profile_dataset_task(self, dataset_id: int):
             progress=80,
             stage="persisting",
         )
+        dataset = (
+            db.query(Dataset)
+            .execution_options(populate_existing=True)
+            .filter(Dataset.id == dataset_id)
+            .with_for_update()
+            .first()
+        )
+        if (
+            dataset is None or dataset.deleted_at is not None
+            or dataset.version != expected_version or dataset.stored_path != input_path
+            or dataset.status != "profiling"
+        ):
+            raise ValueError("Dataset changed while its profile was being built.")
         dataset.profile_json = profile
         dataset.status = "profiled"
         result = {"status": "completed", "dataset_id": dataset.id, "progress": 100}
         JobService.succeed(db, task_id, result, attempt_token=attempt_token)
         db.commit()
-        CacheService.set_json(f"dataset:{dataset_id}:profile", profile, ttl=1800)
         return result
     except JobCancellationRequested:
         db.rollback()
@@ -397,9 +513,7 @@ def profile_dataset_task(self, dataset_id: int):
         ):
             db.rollback()
             return {"status": "superseded", "dataset_id": dataset_id}
-        cancelled = db.query(Dataset).filter(Dataset.id == dataset_id).first()
-        if cancelled and cancelled.status == "profiling":
-            cancelled.status = "ready"
+        restore_ready()
         db.commit()
         return {"status": "cancelled", "dataset_id": dataset_id}
     except JobLeaseUnavailable as exc:
@@ -423,13 +537,10 @@ def profile_dataset_task(self, dataset_id: int):
             ):
                 db.rollback()
                 return {"status": "superseded", "dataset_id": dataset_id}
-            cancelled = db.query(Dataset).filter(Dataset.id == dataset_id).first()
-            if cancelled and cancelled.status == "profiling":
-                cancelled.status = "ready"
+            restore_ready()
             db.commit()
             return {"status": "cancelled", "dataset_id": dataset_id}
-        retryable = db.query(Dataset).filter(Dataset.id == dataset_id).first()
-        if _retry_exhausted(self):
+        if _retry_exhausted(self, db):
             transitioned = JobService.fail(
                 db,
                 task_id,
@@ -439,20 +550,16 @@ def profile_dataset_task(self, dataset_id: int):
             if not transitioned:
                 db.rollback()
                 return {"status": "superseded", "dataset_id": dataset_id}
-            if retryable and retryable.status == "profiling":
-                retryable.status = "ready"
         else:
             transitioned = JobService.retry(db, task_id, str(exc), attempt_token=attempt_token)
             if not transitioned:
                 db.rollback()
                 return {"status": "superseded", "dataset_id": dataset_id}
-            if retryable:
-                retryable.status = "ready"
+        restore_ready()
         db.commit()
         raise
     except Exception as exc:
         db.rollback()
-        failed = db.query(Dataset).filter(Dataset.id == dataset_id).first()
         transitioned = JobService.fail(
             db,
             task_id,
@@ -462,8 +569,7 @@ def profile_dataset_task(self, dataset_id: int):
         if not transitioned:
             db.rollback()
             return {"status": "superseded", "dataset_id": dataset_id}
-        if failed and failed.status == "profiling":
-            failed.status = "ready"
+        restore_ready()
         db.commit()
         raise
     finally:
@@ -485,11 +591,15 @@ def preview_transformation_task(
     operation: str,
     parameters: dict,
     expected_version: int,
+    engine_name: str = "pandas",
+    operation_version: str = "1.0.0",
 ):
     task_id = str(self.request.id)
     attempt_token = uuid4().hex
     db = SessionLocal()
+    preview_path: Path | None = None
     try:
+        _validate_job_target(db, task_id, dataset_id=dataset_id, kind="transformation-preview")
         job, acquired = JobService.start(
             db,
             task_id,
@@ -507,8 +617,23 @@ def preview_transformation_task(
             raise ValueError("Dataset version changed before preview execution.")
         stored_path = str(dataset.stored_path)
         dataset_snapshot = SimpleNamespace(status=str(dataset.status), stored_path=stored_path)
+        owner_id = int(job.owner_id)
+        final_path = storage.root / f"preview-{uuid4().hex}.parquet"
+        preview_path = storage.temporary_version_path(final_path)
+        ArtifactService.reserve(
+            db, owner_id=owner_id, task_id=task_id, attempt_token=attempt_token,
+            final_path=final_path, temporary_path=preview_path,
+        )
+        quota_remaining = max(
+            0, settings.USER_STORAGE_QUOTA_MB * 1024 * 1024
+            - DatasetService.tracked_storage_usage_bytes(db, owner_id),
+        )
         db.commit()
-        result = DatasetService.preview_transformation(dataset_snapshot, operation, parameters)
+        result = DatasetService.preview_transformation(
+            dataset_snapshot, operation, parameters, engine_name=engine_name, operation_version=operation_version,
+            output_path=preview_path, quota_remaining_bytes=quota_remaining,
+            checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
+        )
         _lease_checkpoint(db, task_id, attempt_token)
         current_dataset = (
             db.query(Dataset)
@@ -560,7 +685,7 @@ def preview_transformation_task(
                 return {"status": "superseded", "dataset_id": dataset_id}
             db.commit()
             return {"status": "cancelled", "dataset_id": dataset_id}
-        if _retry_exhausted(self):
+        if _retry_exhausted(self, db):
             transitioned = JobService.fail(
                 db,
                 task_id,
@@ -588,6 +713,17 @@ def preview_transformation_task(
         db.commit()
         raise
     finally:
+        if preview_path is not None:
+            # Preview bytes never become a dataset head. Durable reservations
+            # let the collector finish this work even after process termination.
+            db.rollback()
+            try:
+                ArtifactService.abandon_attempt(db, task_id, attempt_token)
+                db.commit()
+                storage.delete(preview_path)
+            except Exception:
+                db.rollback()
+                logger.warning("Preview artifact cleanup deferred for job %s.", task_id, exc_info=True)
         db.close()
 
 
@@ -605,9 +741,9 @@ def transform_dataset_task(self, transformation_id: int):
     attempt_token = uuid4().hex
     db = SessionLocal()
     completed: Transformation | None = None
-    completed_dataset_id: int | None = None
     result: dict | None = None
     try:
+        _validate_job_target(db, task_id, transformation_id=transformation_id)
         job, acquired = JobService.start(
             db,
             task_id,
@@ -624,6 +760,7 @@ def transform_dataset_task(self, transformation_id: int):
         completed = DatasetService.execute_prepared_transformation(
             db,
             transformation_id,
+            attempt_token=attempt_token,
             checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
             transaction_fence=lambda: JobService.progress(
                 db,
@@ -633,7 +770,6 @@ def transform_dataset_task(self, transformation_id: int):
                 stage="persisting",
             ),
         )
-        completed_dataset_id = int(completed.dataset_id)
         result = {
             "status": "completed",
             "transformation_id": completed.id,
@@ -646,7 +782,6 @@ def transform_dataset_task(self, transformation_id: int):
         }
         JobService.succeed(db, task_id, result, attempt_token=attempt_token)
         db.commit()
-        CacheService.delete(f"dataset:{completed_dataset_id}:profile")
         return result
     except JobCancellationRequested:
         db.rollback()
@@ -667,6 +802,8 @@ def transform_dataset_task(self, transformation_id: int):
             dataset = db.query(Dataset).filter(Dataset.id == cancelled.dataset_id).first()
             if dataset and dataset.version == cancelled.expected_version:
                 dataset.status = "ready"
+        if cancelled_path:
+            ArtifactService.schedule_delete(db, cancelled_path)
         db.commit()
         if cancelled_path:
             storage.delete(cancelled_path)
@@ -688,7 +825,6 @@ def transform_dataset_task(self, transformation_id: int):
                 "The worker attempt lost ownership while finalizing the transformation.",
             )
             if outcome == "completed" and result is not None:
-                CacheService.delete(f"dataset:{completed_dataset_id}:profile")
                 return result
             if outcome == "cancelled":
                 return {"status": "cancelled", "transformation_id": transformation_id}
@@ -703,7 +839,6 @@ def transform_dataset_task(self, transformation_id: int):
                 str(exc),
             )
             if outcome == "completed" and result is not None:
-                CacheService.delete(f"dataset:{completed_dataset_id}:profile")
                 return result
             if outcome in {"cancelled", "superseded"}:
                 return {"status": outcome, "transformation_id": transformation_id}
@@ -726,11 +861,13 @@ def transform_dataset_task(self, transformation_id: int):
                 dataset = db.query(Dataset).filter(Dataset.id == cancelled.dataset_id).first()
                 if dataset and dataset.version == cancelled.expected_version:
                     dataset.status = "ready"
+            if cancelled_path:
+                ArtifactService.schedule_delete(db, cancelled_path)
             db.commit()
             if cancelled_path:
                 storage.delete(cancelled_path)
             return {"status": "cancelled", "transformation_id": transformation_id}
-        if _retry_exhausted(self):
+        if _retry_exhausted(self, db):
             transitioned = JobService.fail(
                 db,
                 task_id,
@@ -752,6 +889,8 @@ def transform_dataset_task(self, transformation_id: int):
         if not transitioned:
             db.rollback()
             return {"status": "superseded", "transformation_id": transformation_id}
+        if _retry_exhausted(self, db):
+            _fail_transformation(db, transformation_id, str(exc))
         db.commit()
         raise
     except Exception as exc:
@@ -764,7 +903,6 @@ def transform_dataset_task(self, transformation_id: int):
                 str(exc),
             )
             if outcome == "completed" and result is not None:
-                CacheService.delete(f"dataset:{completed_dataset_id}:profile")
                 return result
             if outcome in {"cancelled", "superseded"}:
                 return {"status": outcome, "transformation_id": transformation_id}
@@ -778,6 +916,7 @@ def transform_dataset_task(self, transformation_id: int):
         if not transitioned:
             db.rollback()
             return {"status": "superseded", "transformation_id": transformation_id}
+        _fail_transformation(db, transformation_id, str(exc))
         db.commit()
         raise
     finally:

@@ -56,17 +56,26 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - name: Install backend dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt -r requirements-engines.txt
       - name: Validate Alembic migrations
         run: python -m alembic upgrade head && python -m alembic check
       - name: Lint Python
-        run: python -m ruff check app tests
+        run: python -m ruff check app tests integration
       - name: Type-check critical Python boundaries
         run: python -m mypy app/core app/services/storage_service.py app/schemas
       - name: Run backend tests with coverage
         run: python -m pytest --cov=app --cov-report=term-missing --cov-fail-under=70
       - name: Audit Python dependencies
         run: python -m pip_audit -r requirements.txt
+      - name: Measure synthetic query and processing parity
+        run: python -m app.operations.benchmark --rows 10000 --repetitions 3 --output /tmp/dataflow-benchmark.json
+      - name: Upload reproducible benchmark evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: analytics-benchmark-evidence
+          path: /tmp/dataflow-benchmark.json
+          if-no-files-found: error
+          retention-days: 30
 
   frontend:
     runs-on: ubuntu-latest
@@ -78,7 +87,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.19.0
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
@@ -88,18 +97,29 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install application dependencies
         run: pnpm install --frozen-lockfile
-      - name: Install pinned CI-only quality tools
-        run: pnpm add --save-dev --lockfile=false @eslint/js@9.17.0 eslint@9.17.0 typescript-eslint@8.18.0 @vitest/coverage-v8@2.1.9
+      - name: Audit frontend dependencies
+        run: pnpm audit --audit-level=low
       - name: Lint and type-check frontend
         run: pnpm exec eslint src e2e && pnpm typecheck
       - name: Run frontend tests with coverage
-        run: pnpm exec vitest run src --coverage --coverage.provider=v8 --coverage.include=src/data-utils.ts --coverage.thresholds.lines=80 --coverage.thresholds.functions=80 --coverage.thresholds.statements=80 --coverage.thresholds.branches=70
+        run: pnpm exec vitest run src --coverage --coverage.provider=v8 --coverage.include=src/data-utils.ts --coverage.include=src/operation-contracts.ts --coverage.include=src/quality-rules.ts --coverage.include=src/lifecycle-api.ts --coverage.thresholds.lines=80 --coverage.thresholds.functions=80 --coverage.thresholds.statements=80 --coverage.thresholds.branches=70
       - name: Build production bundle
         run: pnpm build
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Run desktop and mobile end-to-end tests
+      - name: Install Chromium, Firefox and WebKit
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Run desktop, mobile and cross-browser end-to-end tests
+        env:
+          PLAYWRIGHT_CROSS_BROWSER: "1"
+          PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/dataflow-ui-review/artifacts/ui
         run: pnpm test:e2e
+      - name: Upload desktop and mobile UI evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-ui-evidence
+          path: ${{ runner.temp }}/dataflow-ui-review/artifacts/ui
+          if-no-files-found: warn
+          retention-days: 14
 
   full-stack-e2e:
     runs-on: ubuntu-latest
@@ -135,7 +155,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.19.0
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -153,7 +173,9 @@ jobs:
         run: python -m pip install -r requirements.txt && python -m alembic upgrade head
       - name: Start API
         working-directory: backend
-        run: nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/dataflow-api.log 2>&1 &
+        run: |
+          nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/dataflow-api.log 2>&1 &
+          echo $! > /tmp/dataflow-api.pid
       - name: Wait for API readiness
         run: |
           for attempt in {1..30}; do
@@ -164,6 +186,16 @@ jobs:
           done
           cat /tmp/dataflow-api.log
           exit 1
+      - name: Measure readiness endpoint under concurrent requests
+        run: python ops/http_probe.py --url http://127.0.0.1:8000/health/ready --requests 60 --concurrency 4 --pid "$(cat /tmp/dataflow-api.pid)" --revision "$GITHUB_SHA" --output /tmp/dataflow-http-probe.json
+      - name: Upload readiness probe evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readiness-http-probe
+          path: /tmp/dataflow-http-probe.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Install frontend
         working-directory: frontend
         run: pnpm install --frozen-lockfile
@@ -172,10 +204,117 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Run live API journey
         working-directory: frontend
+        env:
+          PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/dataflow-live-review/artifacts/ui
         run: pnpm exec playwright test e2e/live-api-workflow.spec.ts --project=chromium
+      - name: Upload live workflow UI evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-workflow-ui-evidence
+          path: ${{ runner.temp }}/dataflow-live-review/artifacts/ui
+          if-no-files-found: warn
+          retention-days: 14
       - name: Print API diagnostics after a failure
         if: failure()
         run: cat /tmp/dataflow-api.log
+
+  process-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: analytics_process_integration
+          POSTGRES_USER: analytics
+          POSTGRES_PASSWORD: analytics
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U analytics -d analytics_process_integration"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PYTHONPATH: .
+      INTEGRATION_DATABASE_URL: postgresql+psycopg2://analytics:analytics@localhost:5432/analytics_process_integration
+      INTEGRATION_REDIS_URL: redis://localhost:6379/0
+      INTEGRATION_LOG_DIR: /tmp/dataflow-integration-logs
+      CELERY_EAGER: "false"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install backend dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify real processes, delivery recovery, and worker crash recovery
+        run: python -m pytest integration -v --tb=short
+      - name: Print process diagnostics after a failure
+        if: failure()
+        run: find "$INTEGRATION_LOG_DIR" -name '*.log' -type f -print -exec tail -n 120 {} \;
+
+  recovery-drill:
+    # PostgreSQL 16 recovery tools are available on this runner image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: analytics
+          POSTGRES_PASSWORD: analytics
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U analytics -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      ENVIRONMENT: test
+      RECOVERY_TEST_ADMIN_URL: postgresql+psycopg2://analytics:analytics@localhost:5432/postgres
+      RECOVERY_DRILL_REPORT: /tmp/dataflow-recovery-drill.json
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install backend and PostgreSQL recovery tools
+        run: |
+          python -m pip install -r requirements-dev.txt
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - name: Verify backup, isolated restore, and exact snapshot contents
+        run: python -m pytest recovery_tests -v --tb=short
+      - name: Build the isolated recovery image
+        run: |
+          docker build -f Dockerfile.recovery -t dataflow-recovery:validation .
+          docker run --rm dataflow-recovery:validation
+      - name: Upload measured recovery evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recovery-drill-evidence
+          path: /tmp/dataflow-recovery-drill.json
+          if-no-files-found: error
+          retention-days: 30
 
   dependency-review:
     if: github.event_name == 'pull_request'

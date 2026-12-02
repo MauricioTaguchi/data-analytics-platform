@@ -11,6 +11,7 @@ from app.models.report import Report
 from app.models.transformation import Transformation
 from app.services.dashboard_service import DashboardService
 from app.services.dataset_service import DatasetService
+from app.services.artifact_service import ArtifactService
 from app.services.storage_service import storage
 from tests.conftest import wait_for_job
 
@@ -60,16 +61,12 @@ def test_profile_bounds_correlation_width_and_rejects_oversized_headers(monkeypa
         DatasetService.build_profile(dataset)
 
 
-def test_dataset_preview_bounds_width_and_cell_values(monkeypatch):
-    dataset = SimpleNamespace(stored_path="unused.csv", status="ready")
+def test_dataset_preview_bounds_width_and_cell_values(monkeypatch, tmp_path):
+    path = tmp_path / "preview.csv"
+    pd.DataFrame({"visible": ["abcdefgh"], "hidden": [1]}).to_csv(path, index=False)
+    dataset = SimpleNamespace(stored_path=str(path), status="ready")
     monkeypatch.setattr(settings, "TRANSFORMATION_PREVIEW_MAX_COLUMNS", 1)
     monkeypatch.setattr(settings, "TRANSFORMATION_PREVIEW_MAX_CELL_CHARS", 4)
-    monkeypatch.setattr(
-        DatasetService,
-        "read_dataframe",
-        lambda *_args: pd.DataFrame({"visible": ["abcdefgh"], "hidden": [1]}),
-    )
-
     preview = DatasetService.preview(dataset, page=1, page_size=20)
 
     assert preview["columns"] == ["visible"]
@@ -297,8 +294,17 @@ def test_transformation_final_commit_is_reconciled_without_orphaning_output(
         headers=auth_headers,
     ).json()
     assert history[0]["status"] == expected_transformation
-    csv_artifacts = list(tmp_path.glob("*.csv"))
-    assert len(csv_artifacts) == (2 if commit_succeeds else 1)
+    # A rejected/ambiguous commit leaves tracked bytes for reconciliation;
+    # collection must remove abandoned attempts and preserve a committed head.
+    ArtifactService.cleanup()
+    assert len(list(tmp_path.glob("*.csv"))) == 1  # Original upload remains unchanged.
+    assert len(list(tmp_path.glob("*.parquet"))) == (1 if commit_succeeds else 0)
+    assert client.get(
+        f"/api/v1/datasets/jobs/{queued.json()['task_id']}", headers=auth_headers,
+    ).json()["status"] == expected_job
+    assert client.get(
+        f"/api/v1/datasets/{dataset_id}", headers=auth_headers,
+    ).json()["version"] == expected_version
 
 
 def test_transformation_idempotency_and_version_conflict(client, auth_headers):

@@ -1,17 +1,18 @@
 import json
 import logging
 from time import perf_counter
-from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 from app.api.v1.router import api_router
 from app.core.cache import CacheService
 from app.core.config import settings
 from app.core.errors import register_exception_handlers
+from app.core.telemetry import bind_correlation, normalize_correlation, reset_correlation
 from app.core.upload_guard import (
     RequestBodyLimitMiddleware,
     UploadAdmissionMiddleware,
@@ -33,27 +34,28 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 logger = logging.getLogger("dataflow.requests")
 
 
 def _client_address(request: Request) -> str:
-    if settings.TRUST_PROXY_HEADERS:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        if forwarded:
-            return forwarded.split(",", 1)[0].strip()
+    # Only the ASGI server may resolve forwarding headers from allowlisted peers.
     return request.client.host if request.client else "unknown"
 
 
 @app.middleware("http")
 async def security_and_rate_limit(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID", "")[:100] or str(uuid4())
+    request_id = normalize_correlation(request.headers.get("X-Request-ID"))
     started_at = perf_counter()
 
-    if request.url.path.endswith(("/auth/login", "/auth/register")):
+    if request.url.path.endswith((
+        "/auth/login", "/auth/register", "/auth/password-reset/request", "/auth/password-reset/confirm",
+    )):
         try:
-            attempts = CacheService.increment(
+            attempts = await run_in_threadpool(
+                CacheService.increment,
                 f"rate-limit:auth:{_client_address(request)}",
                 settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
             )
@@ -68,7 +70,11 @@ async def security_and_rate_limit(request: Request, call_next):
                 content={"detail": "Too many authentication attempts. Try again shortly."},
             )
 
-    response = await call_next(request)
+    token = bind_correlation(request_id)
+    try:
+        response = await call_next(request)
+    finally:
+        reset_correlation(token)
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"

@@ -1,17 +1,19 @@
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import get_current_user
-from app.core.cache import CacheService
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.dataset import Dataset
+from app.models.dataset_event import DatasetEvent
 from app.models.job import JobRecord
 from app.models.project import Project
 from app.models.report import Report
@@ -19,6 +21,7 @@ from app.models.transformation import Transformation
 from app.models.user import User
 from app.schemas.dataset import (
     DatasetProfileResponse,
+    DatasetEventResponse,
     DatasetResponse,
     DatasetUploadJobResponse,
     JobResponse,
@@ -26,10 +29,16 @@ from app.schemas.dataset import (
     TransformationJobResponse,
     TransformationRequest,
     TransformationResponse,
+    UndoRequest,
+    UndoResponse,
 )
+from app.services.dataset_audit_service import DatasetAuditService
+from app.services.preview_cache_service import PreviewCacheService
+from app.services.snapshot_service import SnapshotService
 from app.services.dataset_service import (
     DatasetExpansionLimitError,
     DatasetService,
+    PreviewCapacityError,
     UserStorageQuotaError,
 )
 from app.services.job_service import (
@@ -39,6 +48,8 @@ from app.services.job_service import (
     TERMINAL_JOB_STATUSES,
 )
 from app.services.outbox_service import OutboxService
+from app.services.operations import operation_catalog, validate_operation_capability
+from app.services.engines import EngineCapabilityError, EngineResourceLimitError
 from app.services.storage_service import (
     StorageCapacityError,
     UploadSizeLimitError,
@@ -56,6 +67,12 @@ router = APIRouter()
 logger = logging.getLogger("dataflow.jobs")
 
 
+@router.get("/operations")
+def list_operation_contracts(user: User = Depends(get_current_user)):
+    """Discover versioned parameter schemas and supported engine/input pairs."""
+    return operation_catalog()
+
+
 def resolve_task_id(requested_task_id: UUID | None) -> str:
     return str(requested_task_id or uuid4())
 
@@ -67,7 +84,7 @@ def owned_dataset(db: Session, dataset_id: int, owner_id: int) -> Dataset:
         .filter(
             Dataset.id == dataset_id,
             Dataset.deleted_at.is_(None),
-            Project.owner_id == owner_id,
+            Project.owner_id == owner_id, Project.deleted_at.is_(None),
         )
         .first()
     )
@@ -112,7 +129,7 @@ def dispatch_or_defer(db: Session, task_id: str, task) -> None:
             logger.warning("Task %s remains in the transactional outbox for retry.", task_id)
     except Exception:
         # The domain state and outbox were committed before this best-effort
-        # fast path. Keep the accepted 202 response and let Celery Beat retry.
+        # fast path. Keep the accepted 202 response and let the scheduler retry.
         db.rollback()
         logger.exception("Immediate dispatch failed for task %s; the outbox will retry.", task_id)
 
@@ -165,6 +182,12 @@ async def upload_dataset(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    # Validate the parent while authenticated admission holds the owner lock,
+    # before reserving a job or staging bytes for a removed/foreign project.
+    try:
+        DatasetService.ensure_project(db, project_id, user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
     task_id = resolve_task_id(requested_task_id)
     existing = JobService.owned(db, task_id, user.id)
     if existing:
@@ -181,6 +204,11 @@ async def upload_dataset(
                 detail="The upload associated with X-Task-ID is still being staged.",
                 headers={"Retry-After": "1"},
             )
+        prior_dataset = db.get(Dataset, existing.dataset_id)
+        prior_project = db.get(Project, prior_dataset.project_id) if prior_dataset else None
+        if (not prior_dataset or prior_dataset.deleted_at is not None or not prior_project
+                or prior_project.deleted_at is not None or prior_project.id != project_id):
+            raise HTTPException(status_code=409, detail="X-Task-ID is already in use. Start a new upload.")
         return {
             "dataset_id": existing.dataset_id,
             "task_id": existing.task_id,
@@ -197,6 +225,9 @@ async def upload_dataset(
         )
         reservation.stage = "uploading"
         db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="X-Task-ID is already in use. Start a new upload.") from exc
     except JobCapacityExceeded as exc:
         db.rollback()
         raise HTTPException(
@@ -256,7 +287,10 @@ def list_datasets(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    DatasetService.ensure_project(db, project_id, user.id)
+    try:
+        DatasetService.ensure_project(db, project_id, user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
     return (
         db.query(Dataset)
         .filter(Dataset.project_id == project_id, Dataset.deleted_at.is_(None))
@@ -283,7 +317,24 @@ def preview_dataset(
     user: User = Depends(get_current_user),
 ):
     try:
-        return DatasetService.preview(owned_dataset(db, dataset_id, user.id), page, page_size)
+        dataset = owned_dataset(db, dataset_id, user.id)
+        manifest = SnapshotService.manifest(db, dataset.id, dataset.stored_path)
+        source = SimpleNamespace(
+            stored_path=dataset.stored_path, status=dataset.status,
+            preview_cache=PreviewCacheService.metadata(manifest),
+        )
+        # No database transaction/connection is held while a parser runs.
+        db.rollback()
+        return DatasetService.preview(source, page, page_size)
+    except PreviewCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "1"}) from exc
+    except EngineResourceLimitError as exc:
+        raise HTTPException(
+            status_code=503, detail="The dataset preview exceeded its execution budget.",
+            headers={"Retry-After": "1"},
+        ) from exc
+    except DatasetExpansionLimitError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -295,8 +346,19 @@ def start_profile(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    dataset = owned_dataset(db, dataset_id, user.id)
-    if CacheService.get_json(f"dataset:{dataset.id}:profile") or dataset.profile_json:
+    # Serialize admission with transformation/UNDO before changing dataset state.
+    JobService.lock_owner(db, user.id)
+    dataset = (
+        db.query(Dataset)
+        .join(Project, Project.id == Dataset.project_id)
+        .filter(Dataset.id == dataset_id, Dataset.deleted_at.is_(None), Project.owner_id == user.id, Project.deleted_at.is_(None))
+        .execution_options(populate_existing=True)
+        .with_for_update(of=Dataset)
+        .first()
+    )
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
+    if dataset.profile_json:
         return {"task_id": "cached", "status": "SUCCESS", "progress": 100}
 
     active_job = (
@@ -319,6 +381,7 @@ def start_profile(
     try:
         DatasetService.ensure_ready(dataset)
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     # Persist the operation-specific state before dispatching the task. In eager
@@ -347,7 +410,9 @@ def get_profile(
     user: User = Depends(get_current_user),
 ):
     dataset = owned_dataset(db, dataset_id, user.id)
-    profile = CacheService.get_json(f"dataset:{dataset.id}:profile") or dataset.profile_json
+    # The profile and revision are published in one database transaction. An
+    # unversioned cache can be repopulated by a delayed worker after a mutation.
+    profile = dataset.profile_json
     if not profile:
         raise HTTPException(status_code=404, detail="Profiling is not available yet.")
     return {"dataset_id": dataset.id, "profile": profile}
@@ -368,12 +433,24 @@ def get_job_status(
         }
     job = JobService.owned(db, task_id, user.id)
     if not job:
+        archived = DatasetAuditService.archived_job(db, task_id, user.id)
+        if archived is not None:
+            return archived
         raise HTTPException(status_code=404, detail="Job not found.")
+    if job.dataset_id is not None:
+        dataset = db.get(Dataset, job.dataset_id)
+        project = db.get(Project, dataset.project_id) if dataset else None
+        # A cancelled import already used deleted_at before lifecycle removal;
+        # preserve its terminal cancellation receipt, never removed dataset data.
+        if (not dataset or not project or project.deleted_at is not None
+                or (dataset.deleted_at is not None and dataset.status != "cancelled")):
+            raise HTTPException(status_code=404, detail="Job not found.")
     return {
         "task_id": task_id,
         "status": job.status,
         "progress": job.progress,
         "stage": job.stage,
+        "correlation_id": job.correlation_id,
         "error_message": job.error_message,
         "result": job.result_json,
     }
@@ -478,6 +555,14 @@ def preview_transform(
         DatasetService.ensure_ready(dataset)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    engine_name = payload.engine or settings.TRANSFORMATION_ENGINE
+    try:
+        plan = validate_operation_capability(
+            payload.operation, payload.parameters,
+            engine_name=engine_name, input_path=Path(dataset.stored_path),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     task_id = resolve_task_id(requested_task_id)
     register_job(
         db,
@@ -485,7 +570,7 @@ def preview_transform(
         user.id,
         dataset_id,
         "transformation-preview",
-        task_args=[dataset_id, payload.operation, payload.parameters, payload.expected_version],
+        task_args=[dataset_id, payload.operation, payload.parameters, payload.expected_version, engine_name, plan.operation_version],
     )
     db.commit()
     dispatch_or_defer(db, task_id, preview_transformation_task)
@@ -517,8 +602,13 @@ def transform_dataset(
             user.id,
             payload.expected_version,
             idempotency_key,
+            engine_name=payload.engine,
         )
+    except EngineCapabilityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (ValueError, KeyError, TypeError) as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     if not created and transformation.task_id:
@@ -566,18 +656,41 @@ def transformation_history(
     )
 
 
-@router.post("/{dataset_id}/transformations/undo", response_model=TransformationResponse)
+@router.get("/{dataset_id}/events", response_model=list[DatasetEventResponse])
+def dataset_events(
+    dataset_id: int,
+    after_version: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    owned_dataset(db, dataset_id, user.id)
+    return (
+        db.query(DatasetEvent)
+        .filter(DatasetEvent.dataset_id == dataset_id, DatasetEvent.result_version > after_version)
+        .order_by(DatasetEvent.result_version)
+        .limit(limit)
+        .all()
+    )
+
+
+@router.post("/{dataset_id}/transformations/undo", response_model=UndoResponse)
 def undo_transformation(
     dataset_id: int,
+    payload: UndoRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     dataset = owned_dataset(db, dataset_id, user.id)
     try:
-        item = DatasetService.undo_last(db, dataset, user.id)
-        CacheService.delete(f"dataset:{dataset.id}:profile")
+        item = DatasetService.undo_last(
+            db, dataset, user.id, expected_version=payload.expected_version,
+            idempotency_key=idempotency_key,
+        )
         return item
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

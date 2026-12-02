@@ -1,10 +1,12 @@
 #!/bin/sh
 set -eu
 
-alembic upgrade head
-celery -A app.worker.celery_app worker --loglevel=info &
+# Migrations and grants run separately with an operator identity. Runtime never
+# receives that identity and fails closed until the schema and role are ready.
+python scripts/check_runtime.py
+celery -A app.worker.celery_app worker --loglevel=info --queues interactive,bulk &
 worker_pid=$!
-celery -A app.worker.celery_app beat --loglevel=info &
+python -m app.scheduler &
 scheduler_pid=$!
 uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" &
 api_pid=$!

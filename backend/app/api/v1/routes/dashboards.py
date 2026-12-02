@@ -4,6 +4,8 @@ from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.chart import Chart
 from app.models.dashboard import Dashboard
+from app.models.dataset import Dataset
+from app.models.project import Project
 from app.models.user import User
 from app.schemas.dashboard import (
     ChartCreate,
@@ -13,6 +15,7 @@ from app.schemas.dashboard import (
     DashboardResponse,
 )
 from app.services.dashboard_service import DashboardService
+from app.services.chart_query import ChartResourceError
 
 router = APIRouter()
 
@@ -80,7 +83,8 @@ def list_charts(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    return db.query(Chart).filter(Chart.dashboard_id == dashboard_id).all()
+    return (db.query(Chart).join(Dataset, Dataset.id == Chart.dataset_id)
+            .filter(Chart.dashboard_id == dashboard_id, Dataset.deleted_at.is_(None)).all())
 
 @router.get("/charts/{chart_id}/data", response_model=ChartDataResponse)
 def chart_data(
@@ -88,10 +92,18 @@ def chart_data(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    chart = db.query(Chart).filter(Chart.id == chart_id).first()
+    chart = (
+        db.query(Chart)
+        .join(Dashboard, Dashboard.id == Chart.dashboard_id)
+        .join(Project, Project.id == Dashboard.project_id)
+        .filter(Chart.id == chart_id, Project.owner_id == user.id, Project.deleted_at.is_(None))
+        .first()
+    )
     if not chart:
         raise HTTPException(status_code=404, detail="Chart not found.")
     try:
         return DashboardService.build_chart_data(db, chart, user.id)
+    except ChartResourceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "1"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
