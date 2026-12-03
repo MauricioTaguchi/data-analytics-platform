@@ -50,3 +50,25 @@ A buyer considering a general stock cut based on the annual volume decline would
 python docs/sample-data/reproduce_ibge_books.py > /tmp/ibge-books-monthly-2025.csv
 diff -u docs/sample-data/ibge-books-monthly-2025.csv /tmp/ibge-books-monthly-2025.csv
 ```
+
+## Verify the published evidence in one command
+
+From the repository root, with Python 3.12 and no third-party packages or network access:
+
+```sh
+python docs/sample-data/verify_ibge_evidence.py
+# Optional machine-readable evidence file:
+python docs/sample-data/verify_ibge_evidence.py --output ibge-evidence.json
+```
+
+The command checks the frozen SIDRA response's SHA256, all 12 published monthly observations, the eight annual activity IDs and comparison periods, the arithmetic gaps, and the books sector's December year-to-date agreement. It calculates the qualifying months, longest uninterrupted stretch (first in a tie), months with both measures rising or falling, and qualifying annual activities using strict revenue-positive/volume-negative conditions. A positive gap alone is insufficient: March has a positive gap while both measures fall.
+
+The JSON includes the source URL, snapshot retrieval date, file fingerprints, calculated results and verification limits. Any mismatch exits with a nonzero status before emitting a report. The `analytical-evidence` CI job runs this command and regression tests on pull requests targeting main and on main/develop pushes, then retains `ibge-analytical-evidence` for 30 days. The evidence belongs to that workflow's checked-out commit; the frozen source date remains 2 December 2026.
+
+**Scope:** monthly rates are checked against the preserved official response. Annual checks establish internal CSV consistency and independently cross-check only the books sector's two rates against SIDRA. Reproducing all eight annual observations from the original workbooks still requires the annual reproduction command above. These checks establish analytical reproducibility, not store-level decisions, realized savings, or current unrevised figures.
+
+To run the regression checks locally:
+
+```sh
+python -m unittest discover -s docs/sample-data -p 'test_verify_ibge_evidence.py' -v
+```
