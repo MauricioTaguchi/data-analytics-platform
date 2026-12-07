@@ -18,4 +18,4 @@ pyarrow==25.0.0
 redis==8.1.0
 celery==5.7.0
 kombu[redis]==5.7.0
-reportlab==4.2.5
+reportlab==5.1.3
