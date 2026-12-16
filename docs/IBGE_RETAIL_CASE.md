@@ -61,11 +61,22 @@ python docs/sample-data/verify_ibge_evidence.py
 python docs/sample-data/verify_ibge_evidence.py --output ibge-evidence.json
 ```
 
-The command checks the frozen SIDRA response's SHA256, all 12 published monthly observations, the eight annual activity IDs and comparison periods, the arithmetic gaps, and the books sector's December year-to-date agreement. It calculates the qualifying months, longest uninterrupted stretch (first in a tie), months with both measures rising or falling, and qualifying annual activities using strict revenue-positive/volume-negative conditions. A positive gap alone is insufficient: March has a positive gap while both measures fall.
+The verifier checks the SHA-256 digest of each SIDRA response before comparing the published data. It checks all 12 monthly observations and both annual rates for each of the eight activities. It verifies the activity names, comparison periods and arithmetic gaps. It also calculates the qualifying months, longest uninterrupted stretch (first in a tie), months with both measures rising or falling, and qualifying annual activities. March has a positive gap even though both measures fell.
 
-The JSON includes the source URL, snapshot retrieval date, file fingerprints, calculated results and verification limits. Any mismatch exits with a nonzero status before emitting a report. The `analytical-evidence` CI job runs this command and regression tests on pull requests targeting main and on main/develop pushes, then retains `ibge-analytical-evidence` for 30 days. The evidence belongs to that workflow's checked-out commit; the frozen source date remains 2 December 2026.
+### Why two annual rates differ
 
-**Scope:** monthly rates are checked against the preserved official response. Annual checks establish internal CSV consistency and independently cross-check only the books sector's two rates against SIDRA. Reproducing all eight annual observations from the original workbooks still requires the annual reproduction command above. These checks establish analytical reproducibility, not store-level decisions, realized savings, or current unrevised figures.
+The [annual SIDRA snapshot](sample-data/ibge-sidra-8882-annual-2025.json) retrieved on 16 December 2026 UTC covers [table 8882, December 2025 year-to-date, Brazil, eight top-level activities](https://servicodados.ibge.gov.br/api/v3/agregados/8882/periodos/202512/variaveis/11710?localidades=N1%5Ball%5D&classificacao=11046%5B56733,56734%5D%7C85%5B90671,90672,90673,2759,103155,103156,103157,103158%5D). **Fourteen of 16 rates match** the December 2025 release. Both differences concern furniture and appliances (activity 4, SIDRA category 2759).
+
+| Measure | Original workbooks | Later SIDRA snapshot | SIDRA minus release |
+| --- | ---: | ---: | ---: |
+| Nominal revenue | +4.0% | +4.1% | +0.1 pp |
+| Sales volume | +4.5% | +4.6% | +0.1 pp |
+
+The two series have the same −0.5 pp gap for this activity. The original workbook figures remain in the published CSV. Both sources identify books, newspapers, magazines and stationery as the only group with rising revenue and declining volume. The source comparison alone does not explain the differences.
+
+The report records the differences in `annual.vintage_differences` alongside the source URLs, snapshot dates and file fingerprints. An unexpected difference, including replacing the original activity 4 rates with the later ones, fails the check. Use the annual reproduction command above to independently rebuild all eight observations from the workbooks. The offline check uses the preserved snapshots and cannot establish current figures or store-level impact.
+
+The `analytical-evidence` CI job runs this command and regression tests on pull requests targeting main and on main/develop pushes, then retains `ibge-analytical-evidence` for 30 days.
 
 To run the regression checks locally:
 

@@ -1,6 +1,7 @@
 """Check published IBGE evidence and reject independently corrupted fixtures."""
 
 import csv
+from decimal import Decimal
 from pathlib import Path
 import shutil
 import tempfile
@@ -13,7 +14,8 @@ SOURCE = Path(__file__).resolve().parent
 MONTHLY = "ibge-books-monthly-2025.csv"
 ANNUAL = "ibge-retail-2025.csv"
 SNAPSHOT = "ibge-sidra-8882-books-2025.json"
-FILES = (MONTHLY, ANNUAL, SNAPSHOT)
+ANNUAL_SNAPSHOT = "ibge-sidra-8882-annual-2025.json"
+FILES = (MONTHLY, ANNUAL, SNAPSHOT, ANNUAL_SNAPSHOT)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -61,6 +63,43 @@ class EvidenceTests(unittest.TestCase):
         # March has a positive arithmetic gap, but both rates are negative.
         self.assertEqual(monthly["both_falling_months"], ["2025-03"])
         self.assertNotIn("2025-03", monthly["qualifying_months"])
+
+    def test_all_annual_rates_compared_and_vintage_differences_reported(self):
+        result = verify(self.folder)
+        self.assertIn(ANNUAL_SNAPSHOT, result["files_sha256"])
+        annual = result["annual"]
+        self.assertEqual(annual["rates_compared"], 16)
+        self.assertEqual(annual["rates_matching_sidra"], 14)
+        self.assertEqual(annual["vintage_differences"], [
+            {"activity_id": "4", "sidra_category": "2759", "measure": "nominal_revenue_change_pct",
+             "published_pct": "4.0", "sidra_pct": "4.1", "difference_pp": "0.1"},
+            {"activity_id": "4", "sidra_category": "2759", "measure": "sales_volume_change_pct",
+             "published_pct": "4.5", "sidra_pct": "4.6", "difference_pp": "0.1"},
+        ])
+
+    def test_annual_snapshot_must_match_the_reviewed_source(self):
+        path = self.folder / ANNUAL_SNAPSHOT
+        path.write_bytes(path.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "annual SIDRA"):
+            verify(self.folder)
+
+    def test_rate_change_with_valid_gap_rejected_for_each_activity(self):
+        # Even replacing activity 4 with its newer rates preserves its gap but changes the release.
+        def shift(row):
+            for field in ("nominal_revenue_change_pct", "sales_volume_change_pct"):
+                row[field] = str(Decimal(row[field]) + Decimal("0.1"))
+
+        for index in range(8):
+            with self.subTest(activity=index + 1):
+                self.restore_fixtures()
+                self.change_rows(ANNUAL, lambda rows: shift(rows[index]))
+                with self.assertRaisesRegex(ValueError, "Unexpected annual"):
+                    verify(self.folder)
+
+    def test_annual_activity_names_are_checked_by_category(self):
+        self.change_rows(ANNUAL, lambda rows: rows[0].update(activity_pt=rows[1]["activity_pt"]))
+        with self.assertRaisesRegex(ValueError, "activity name"):
+            verify(self.folder)
 
     def test_corrupted_frozen_source_is_rejected(self):
         path = self.folder / SNAPSHOT
