@@ -1,0 +1,3 @@
+reports/
+.venv/
+.ruff_cache/

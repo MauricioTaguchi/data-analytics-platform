@@ -26,6 +26,8 @@ This sales example uses synthetic orders. You can undo the correction or reload 
 
 DataFlow lets analysts preview changes, inspect which dataset revision produced a chart or report, and undo a correction. The backend records each revision, job and audit event. [DataFlow engineering case study](https://mauriciotaguchi.com.br/case-studies/dataflow.html)
 
+**Payment reconciliation.** [Compare invoices with incoming payments](examples/reconciliation/README.md) using two local CSVs. This offline example groups ambiguous and duplicate entries for review and generates a dashboard, a filtered Excel workbook and a PDF summary. The sample uses synthetic records.
+
 **Brazilian retail analysis.** Which retail activities recorded higher revenue while selling less volume? Compare both measures from the Brazilian Institute of Geography and Statistics (IBGE) for the same period, then inspect the source figures. [Explore the eight sectors in DataFlow](https://mauriciotaguchi.com.br/demos/dataflow/?case=brazil-retail) · [Read the analysis](https://mauriciotaguchi.com.br/case-studies/brazil-retail.html) · [Reproduce it from IBGE data](docs/IBGE_RETAIL_CASE.md)
 
 > **Project status:** a portfolio/reference implementation with tested data-integrity, account, and recovery controls. The public demo is isolated; a full hosted deployment still needs an approved infrastructure budget, operational configuration, deployment-specific recovery/capacity evidence, and external review. Single-node operation is deliberate; high availability or distributed processing should follow actual service requirements. See [Known limitations](docs/LIMITATIONS.md).
