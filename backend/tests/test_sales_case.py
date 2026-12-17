@@ -14,6 +14,11 @@ def test_sales_case_proves_before_after_without_changing_its_source():
     assert SOURCE.read_bytes() == original
     assert result["before"]["channel_totals_brl"] == {"Online": 1398, "Retail": 1799.8}
     assert result["after"]["channel_totals_brl"] == {"Online": 1398, "Retail": 899.9}
+    assert result["decision"] == {
+        "leading_channel_after": "Online",
+        "lead_on_recorded_amounts_brl": 498.10,
+        "missing_amounts_need_follow_up": 1,
+    }
     assert result["before"]["duplicate_rows"] == 1
     assert result["after"]["duplicate_rows"] == 0
     assert result["after"]["recorded_amounts"] == 3
@@ -25,4 +30,21 @@ def test_sales_case_fails_if_its_documented_evidence_changes(tmp_path):
     changed = tmp_path / "changed.csv"
     changed.write_text(SOURCE.read_text().replace("899.90", "999.90"))
     with pytest.raises(ValueError, match="documented before/after"):
+        reproduce_case(changed)
+
+
+@pytest.mark.parametrize("change", ["amounts", "customer", "missing", "duplicate"])
+def test_sales_case_rejects_changed_orders_even_when_channel_totals_still_match(tmp_path, change):
+    csv = SOURCE.read_text()
+    if change == "amounts":
+        csv = csv.replace("699,Online", "698,Online", 1).replace("699,Online", "700,Online", 1)
+    elif change == "customer":
+        csv = csv.replace("Carla Lima", "Other buyer", 1)
+    elif change == "missing":
+        csv = csv.replace("100004,", "100008,")
+    else:
+        csv = csv.replace("100002,", "100009,")
+    changed = tmp_path / "orders.csv"
+    changed.write_text(csv)
+    with pytest.raises(ValueError, match="documented orders"):
         reproduce_case(changed)
