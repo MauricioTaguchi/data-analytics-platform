@@ -1,6 +1,6 @@
 # Where did Brazilian retail revenue rise while sales volume fell?
 
-**Books, newspapers, magazines and stationery was the only one of eight retail activities that met both conditions.** Its nominal sales revenue rose **4.8%** in 2025 while sales volume fell **0.9%** against 2024. National retail as a whole grew on both measures, with revenue up 6.4% and volume up 1.6%.
+Of the eight activities I checked, only the category covering books, newspapers, magazines and stationery showed this pattern. In 2025, nominal sales revenue rose **4.8%** and sales volume fell **0.9%** compared with 2024. Across Brazilian retail, revenue grew 6.4% and volume grew 1.6%.
 
 A buyer planning the next stock order could read the 4.8% as a reason to order more. The volume series gives a reason to check that interpretation first. Compare units sold, realized prices and product mix for the same stores and items before increasing quantities. The national survey cannot identify which titles sold fewer copies or explain changes at an individual store.
 

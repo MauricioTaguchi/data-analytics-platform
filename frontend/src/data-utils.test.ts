@@ -164,6 +164,20 @@ describe("CSV import settings", () => {
     expect(parseCsvImport(sample.text, options)).toEqual({ columns: ["loja", "valor"], rows: [] });
   });
 
+  it("preserves distinct long IDs first seen after the eight-row preview", () => {
+    const text = ["id,total", ...Array.from({ length: 8 }, (_, i) => `${i + 1},10`),
+      "9007199254740992,25", "9007199254740993,25"].join("\n");
+    const options = suggestCsvOptions({ text, truncated: false });
+    expect(options.text_columns).toEqual([]);
+    const { rows } = parseCsvImport(text, options);
+    expect(rows[0]).toEqual({ id: "1", total: 10 });
+    expect(rows.slice(-2)).toEqual([
+      { id: "9007199254740992", total: 25 }, { id: "9007199254740993", total: 25 },
+    ]);
+    expect(calculateQuality(rows).duplicateCount).toBe(0);
+    expect(parseCsvText(text).slice(-2)).toEqual(rows.slice(-2));
+  });
+
   it("flags malformed rows and protects identifiers outside JavaScript's safe integer range", () => {
     const sample = { text: "id,note\n9007199254740993,ok", truncated: false };
     expect(suggestCsvOptions(sample).text_columns).toEqual(["id"]);

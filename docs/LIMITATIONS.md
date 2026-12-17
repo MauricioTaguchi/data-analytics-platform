@@ -1,6 +1,6 @@
 # Known limitations
 
-DataFlow is a production-minded portfolio/reference implementation. Implemented controls and reproducible test procedures do not make every deployment production-ready. Check the workflow result for the exact revision under review; this document does not claim that an unvalidated change passed CI.
+The [reference benchmark](BENCHMARKS.md#initial-reference-observation) used synthetic data on one host. A deployment needs its own capacity measurements, recovery drill and security review.
 
 ## Scale and availability
 

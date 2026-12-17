@@ -1,6 +1,6 @@
 # Which sales channel led after a duplicate was removed?
 
-A sales manager wants to highlight the channel with the highest recorded order value. Retail appears to lead in this five-row batch. One row, however, was imported twice.
+Retail leads by BRL 401.80 in the raw export. I checked the order numbers before using that result because the same order can appear twice in a combined export.
 
 The [example CSV](../frontend/src/samples/sales-replay.csv) is a **synthetic extract**. It starts with orders `100002` through `100004` from [sales.csv](sample-data/sales.csv), repeats `100002`, and adds a second monitor purchase (`100005`). The notebook order `100001` is outside this batch. Amounts in this exercise are in BRL.
 
@@ -22,7 +22,7 @@ Here, one source record represents one order. For a source with multiple line it
 | Online | 1,398.00 | 1,398.00 |
 | All known amounts | 3,197.80 | 2,297.90 |
 
-Highlight **Online**, which leads by BRL 498.10 on known amounts in this batch. Flag the missing Online amount for follow-up. Matching on customer, date and total alone would also discard the second monitor purchase, cut Online to BRL 699.00, and incorrectly put Retail back in first place.
+After the correction, **Online leads by BRL 498.10** on the recorded amounts. The keyboard order still needs a price. Matching on customer, date and total alone would also discard the second monitor purchase, cut Online to BRL 699.00, and incorrectly put Retail back in first place.
 
 ## Reproduce in DataFlow
 
@@ -44,23 +44,12 @@ python -m app.operations.sales_case
 python -m pytest tests/test_sales_case.py tests/test_chart_integrity.py -q
 ```
 
-The command uses the actual `drop_duplicates` operation and both chart engines, checks the documented totals, keeps both distinct monitor purchases and leaves the source CSV unchanged. It prints the source SHA-256, row counts, missing-value counts and before/after metrics. It performs no account creation or external submission.
+The replay compares Pandas and DuckDB on the original and cleaned rows. It checks the order numbers, the missing keyboard price and the two separate monitor purchases, then prints the totals and a SHA-256 digest of the input.
+
+One [regression test](../backend/tests/test_sales_case.py) changes the monitor prices from BRL 699 each to BRL 698 and BRL 700. The two totals still agree, but the file no longer illustrates two purchases at the same price. The replay rejects that change.
 
 After cleanup, the mean recorded order is **BRL 765.97**, using three known amounts (`2,297.90 / 3`). The missing fourth amount remains unresolved. Averaging the two channel means would give BRL 799.45 and weight unequal groups incorrectly. See [metric definitions](CHART_METRICS.md).
 
-## Five-minute review
-
-| Time | Recruiter or product reviewer | Engineering reviewer |
-| --- | --- | --- |
-| 0–1 min | State the decision: which channel leads on known amounts? | Inspect the CSV grain and the replay versus repeat-purchase distinction. |
-| 1–3 min | Compare the before/after table and the missing amount. | Run the replay; compare both engines, the operation and its tests. |
-| 3–4 min | Explain why Online leads after cleanup. | Check the three-value mean denominator and rejection of non-additive pies. |
-| 4–5 min | Ask whether the result would support the intended decision. | Inspect limits: synthetic data, sampled demo, single-node processing and separate recovery tests. |
-
 ## Proposed pilot, not completed validation
 
-No real users, external professional approval or customer feedback are claimed. For a future consented pilot, ask one analyst to reproduce the decision without coaching, then explain which row was removed, why the two monitor orders remain, and why one amount is still unknown. Ask one engineer to run the command and challenge the metric definitions and failure boundaries.
-
-Use the [human validation session packet](VALIDATION_SESSIONS.md) for consent, unassisted tasks, accessibility/device checks and outcome recording. The sessions can run against the complete local application without paid hosting. Preparing this packet does not complete the pilot.
-
-Record each participant's actual completion, errors, questions and time to the correct decision; retain only agreed, non-sensitive notes. Success for this narrow pilot means both can reproduce the totals, identify the missing amount and explain the mean denominator. A failure becomes a recorded issue and another test or usability change. Leave these outcomes unfilled until the sessions occur; this exercise alone does not demonstrate production adoption, savings or seniority.
+The [session guide](VALIDATION_SESSIONS.md) describes a follow-up with an analyst and an engineer. The test is whether someone can reproduce the totals, identify the duplicate and explain why the missing price stays out of the average without help. I have no results from those sessions yet.

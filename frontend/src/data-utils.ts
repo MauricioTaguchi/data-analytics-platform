@@ -3,7 +3,12 @@ export type DataOperation = "drop_duplicates" | "fill_nulls" | "rename_columns" 
 
 export type OperationOptions = { column?: string; value?: string };
 
+function unsafeInteger(value: string) {
+  return /^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value));
+}
+
 function coerceValue(value: string) {
+  if (unsafeInteger(value.trim())) return value;
   const numericValue = Number(value);
   return value.trim() !== "" && Number.isFinite(numericValue) ? numericValue : value;
 }
@@ -167,6 +172,8 @@ function interpretedRows(columns: string[], rows: CsvField[][], options: CsvImpo
   const types = columns.map((column, index) => {
     if (asText.has(column)) return "text";
     const populated = rows.map((row) => row[index].text).filter((value) => !csvMissingValues.has(value)).map((value) => value.trim());
+    // The first long ID may occur after the eight-row sample. Keep the column consistent.
+    if (populated.some(unsafeInteger)) return "text";
     if (populated.length && populated.every((value) => /^(true|false)$/i.test(value))) return "boolean";
     if (populated.every((value) => decimalPatterns[options.decimal].test(value)
       && Number.isFinite(Number(value.replace(options.decimal, "."))))) return "number";
@@ -201,7 +208,7 @@ export function suggestCsvOptions(sample: CsvSample): CsvImportOptions {
   const pointDecimals = cells.some((value) => value.includes(".") && decimalPatterns["."].test(value));
   const text_columns = columns.filter((_, index) => rows.some((row) => {
     const value = row[index].text.trim();
-    return /^[+-]?0\d+$/.test(value) || (/^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)));
+    return /^[+-]?0\d+$/.test(value) || unsafeInteger(value);
   }));
   return { delimiter, decimal: commaDecimals && !pointDecimals ? "," : ".", text_columns };
 }
