@@ -120,6 +120,7 @@ Run `pnpm test`, `pnpm typecheck` and `pnpm build` from `frontend/` after instal
 | Evaluate data and capacity | [Quality contracts](docs/DATA_QUALITY.md) · [Snapshot integrity](docs/SNAPSHOT_INTEGRITY.md) · [Benchmarks](docs/BENCHMARKS.md) |
 | Review a concrete result | [Sales replay](docs/SALES_REPLAY_CASE.md) · [Chart metric definitions](docs/CHART_METRICS.md) |
 | Understand preview performance | [Bounded preview cache and measured trade-offs](docs/PREVIEW_CACHE.md) |
+| Remove data and handle privacy requests | [Account closure, retained metadata and backup restoration](docs/DATA_LIFECYCLE.md) |
 | Evaluate boundaries | [Known limitations](docs/LIMITATIONS.md) · [Security model](docs/SECURITY.md) |
 | Extend the platform | [Contributing](CONTRIBUTING.md) · [Transformation and engine contracts](CONTRIBUTING.md#adding-transformations-and-engines) |
 

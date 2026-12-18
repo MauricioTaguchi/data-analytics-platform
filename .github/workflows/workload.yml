@@ -186,7 +186,7 @@ jobs:
           for workload_role in api worker scheduler resources; do
             workload_file="$RUNNER_TEMP/dataflow-workload/$workload_role.log"
             if [ -f "$workload_file" ]; then
-              tail -n 60 "$workload_file"
+              awk -v role="$workload_role" '/ERROR|CRITICAL/ { errors++ } END { print role, "log lines", NR, "error lines", errors+0 }' "$workload_file"
             fi
           done
       - name: Preserve measured evidence

@@ -31,3 +31,14 @@ Restoring an older backup can restore a state from before a deletion. Before pro
 ## Validation
 
 Regression checks must cover foreign ownership, missing or incorrect confirmation, wrong account password, active-job refusal, post-deletion reads and writes, revoked access/refresh/reset credentials, retained audit metadata, file-collection retry and preservation of unrelated data. Browser tests must exercise cancellation, successful deletion, server refusal and uncertain network outcomes. Human validation follows the [session packet](VALIDATION_SESSIONS.md).
+
+## Operating a workspace under Brazil’s LGPD
+
+Use synthetic examples until the organization responsible for the workspace has defined its purpose, legal basis, recipients, retention periods and contact for data subject requests. A file can describe people who do not have an account. Its uploader alone cannot determine whose information may be disclosed.
+
+1. Record a request using a case number, date, scope and verified contact. Keep identity evidence out of tickets and application logs. Verify authority over the requested information before releasing it.
+2. Check the account, uploaded files, derived snapshots, profiles, reports, shared exports and backups. For a request involving one person in a shared dataset, isolate their records and review third-party fields before supplying a copy through an authenticated channel.
+3. For a correction, trace which reports were built from the old revision and replace affected outputs. Review any downstream recipients. For a deletion, check legal retention duties first and document the grounds and review date for each exception.
+4. Record the result of file collection and check that old links no longer deliver the deleted content. Before restoring a backup, reconcile the independent case register with the restored state. Treat unresolved audit metadata as retained personal data if a person is still identifiable.
+
+The application does not automate this review or provide a universal search for individuals across arbitrary uploads. See the [LGPD, articles 6, 9, 15–19 and 46](https://www2.camara.leg.br/legin/fed/lei/2018/lei-13709-14-agosto-2018-787077-normaatualizada-pl.html).

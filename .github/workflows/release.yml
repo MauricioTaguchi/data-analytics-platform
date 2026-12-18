@@ -132,7 +132,7 @@ jobs:
           python -I -B probes/check_csv.py
           python -I -B probes/check_import_recovery.py
           python -m pytest --cov=app --cov-fail-under=70
-          python -m pip_audit -r requirements.txt
+          python -m pip_audit -r requirements-dev.txt -r requirements-engines.txt -r requirements-backup.txt -r requirements-recovery.txt
 
   frontend-quality:
     needs: verify-source
@@ -155,8 +155,8 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
-      - name: Install pinned CI-only quality tools
-        run: pnpm add --save-dev --lockfile=false @eslint/js@9.17.0 eslint@9.17.0 typescript-eslint@8.18.0 @vitest/coverage-v8@2.1.9
+      - name: Audit locked application and quality dependencies
+        run: pnpm audit --audit-level=low
       - name: Validate and build frontend
         run: |
           pnpm exec eslint src e2e
