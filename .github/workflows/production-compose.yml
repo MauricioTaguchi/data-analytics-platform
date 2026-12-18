@@ -243,7 +243,7 @@ jobs:
         if: failure()
         run: |
           if [ -f "$DATAFLOW_COMPOSE_ENV_FILE" ]; then
-            docker compose --env-file "$DATAFLOW_COMPOSE_ENV_FILE" -f docker-compose.production.yml logs --no-color --tail 60 || true
+            docker compose --env-file "$DATAFLOW_COMPOSE_ENV_FILE" -f docker-compose.production.yml ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}' || true
             python - <<'PY'
           import json
           import os
@@ -257,13 +257,12 @@ jobs:
                   if health.returncode or health.stdout.strip() in {'', 'null'}:
                       continue
                   state = json.loads(health.stdout)
-                  attempts = [{'exit_code': entry.get('ExitCode'), 'output': entry.get('Output', '')[-800:]}
-                              for entry in state.get('Log', [])[-3:]]
+                  attempts = [{'exit_code': entry.get('ExitCode')} for entry in state.get('Log', [])[-3:]]
                   print('COMPOSE_HEALTH ' + json.dumps({'service': service, 'status': state.get('Status'), 'attempts': attempts}))
           PY
           fi
           if [ -f "$DATAFLOW_SMOKE_ROOT/evidence/backup-run.log" ]; then
-            tail -n 60 "$DATAFLOW_SMOKE_ROOT/evidence/backup-run.log"
+            awk '/ERROR|CRITICAL/ { errors++ } END { print "Backup log lines", NR, "error lines", errors+0 }' "$DATAFLOW_SMOKE_ROOT/evidence/backup-run.log"
           fi
       - name: Reclaim only the disposable stack, volumes and credentials
         if: always()

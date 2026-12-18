@@ -95,7 +95,7 @@ jobs:
           DATAFLOW_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: python -m pytest --cov=app --cov-report=term-missing --cov-fail-under=70
       - name: Audit Python dependencies
-        run: python -m pip_audit -r requirements.txt
+        run: python -m pip_audit -r requirements-dev.txt -r requirements-engines.txt -r requirements-backup.txt -r requirements-recovery.txt
       - name: Measure synthetic query and processing parity
         run: python -m app.operations.benchmark --rows 10000 --repetitions 3 --output /tmp/dataflow-benchmark.json
       - name: Upload reproducible benchmark evidence
@@ -141,14 +141,18 @@ jobs:
           PLAYWRIGHT_CROSS_BROWSER: "1"
           PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/dataflow-ui-review/artifacts/ui
         run: pnpm test:e2e
+      # Share only the named synthetic views. Traces can contain request headers.
       - name: Upload desktop and mobile UI evidence
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: workspace-ui-evidence
-          path: ${{ runner.temp }}/dataflow-ui-review/artifacts/ui
+          path: |
+            ${{ runner.temp }}/dataflow-ui-review/artifacts/ui/**/overview-*.png
+            ${{ runner.temp }}/dataflow-ui-review/artifacts/ui/**/transformations-*.png
+            ${{ runner.temp }}/dataflow-ui-review/artifacts/ui/**/chart-values*.png
+            ${{ runner.temp }}/dataflow-ui-review/artifacts/ui/**/catalog-column-removal.png
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
   full-stack-e2e:
     runs-on: ubuntu-latest
@@ -213,7 +217,7 @@ jobs:
             fi
             sleep 1
           done
-          cat /tmp/dataflow-api.log
+          echo "API readiness timed out."
           exit 1
       - name: Measure readiness endpoint under concurrent requests
         run: python ops/http_probe.py --url http://127.0.0.1:8000/health/ready --requests 60 --concurrency 4 --pid "$(cat /tmp/dataflow-api.pid)" --revision "$GITHUB_SHA" --output /tmp/dataflow-http-probe.json
@@ -237,16 +241,21 @@ jobs:
           PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/dataflow-live-review/artifacts/ui
         run: pnpm exec playwright test e2e/live-api-workflow.spec.ts --project=chromium
       - name: Upload live workflow UI evidence
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-workflow-ui-evidence
-          path: ${{ runner.temp }}/dataflow-live-review/artifacts/ui
+          path: |
+            ${{ runner.temp }}/dataflow-live-review/artifacts/ui/**/live-quality-evidence.png
+            ${{ runner.temp }}/dataflow-live-review/artifacts/ui/**/live-snapshot-history.png
+            ${{ runner.temp }}/dataflow-live-review/artifacts/ui/**/live-deletion-completed.png
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
       - name: Print API diagnostics after a failure
         if: failure()
-        run: cat /tmp/dataflow-api.log
+        run: |
+          if [ -f /tmp/dataflow-api.log ]; then
+            awk '/ERROR|CRITICAL/ { errors++ } END { print "API log lines", NR, "error lines", errors+0 }' /tmp/dataflow-api.log
+          fi
 
   process-integration:
     runs-on: ubuntu-latest
@@ -292,7 +301,10 @@ jobs:
         run: python -m pytest integration -v --tb=short
       - name: Print process diagnostics after a failure
         if: failure()
-        run: find "$INTEGRATION_LOG_DIR" -name '*.log' -type f -print -exec tail -n 120 {} \;
+        run: |
+          if [ -d "$INTEGRATION_LOG_DIR" ]; then
+            find "$INTEGRATION_LOG_DIR" -name '*.log' -type f -exec awk '/ERROR|CRITICAL/ { errors++ } END { print "Process log lines", NR, "error lines", errors+0 }' {} +
+          fi
 
   recovery-drill:
     # PostgreSQL 16 recovery tools are available on this runner image.
