@@ -135,7 +135,7 @@ export function useDatasetUpload(projectId: number | null = null, initialSample:
     }
   }, [beginRequest, datasets, projectId]);
 
-  const upload = useCallback(async (file: File, uploadProjectId: number | null, track: TrackJob, csvOptions?: CsvImportOptions) => {
+  const upload = useCallback(async (file: File, uploadProjectId: number | null, track: TrackJob, onDatasetChange: () => void, csvOptions?: CsvImportOptions) => {
     if (uploadProjectId !== null) requirePositiveId(uploadProjectId, "Project ID");
     const controller = beginRequest();
     const previousTaskId = activeTaskId.current;
@@ -151,6 +151,8 @@ export function useDatasetUpload(projectId: number | null = null, initialSample:
         const { text } = await readCsvFile(file);
         controller.signal.throwIfAborted();
         const parsed = csvOptions ? parseCsvImport(text, csvOptions) : { columns: null, rows: parseCsvText(text) };
+        // Keep the previous dataset and its undo stack intact until validation succeeds.
+        onDatasetChange();
         setSample(null);
         setDataset(null); setSchemaColumns(parsed.columns); setRows(parsed.rows); setDatasetName(file.name);
         setWorkflowStatus("success");
@@ -187,6 +189,7 @@ export function useDatasetUpload(projectId: number | null = null, initialSample:
       let current = await fetchDataset(importDatasetId, controller.signal);
       const preview = await fetchDatasetPreview(current.id, controller.signal);
       controller.signal.throwIfAborted();
+      onDatasetChange();
       setDataset(current); setSchemaColumns(preview.columns); setRows(preview.rows); setDatasetName(current.original_filename);
       setSample(null);
       setCatalogAttempt((attempt) => attempt + 1);

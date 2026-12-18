@@ -59,7 +59,7 @@ def test_catalog_exposes_strict_versioned_schemas_and_actual_engine_matrix():
     catalog = {item["operation"]: item for item in operation_catalog()}
     assert set(catalog) == {"drop_columns", "rename_columns", "fill_nulls", "cast_types", "drop_duplicates"}
     for item in catalog.values():
-        assert item["semantic_version"] == "1.0.0"
+        assert item["semantic_version"] == ("1.1.0" if item["operation"] == "drop_duplicates" else "1.0.0")
         assert item["parameters_schema"]["additionalProperties"] is False
     assert catalog["drop_columns"]["engines"]["duckdb"] == [".parquet"]
     assert set(catalog["fill_nulls"]["engines"]) == {"pandas"}

@@ -231,12 +231,13 @@ def test_semantic_fallback_projects_required_columns(tmp_path, monkeypatch, fram
     frame.to_parquet(path, index=False)
     dataset = SimpleNamespace(stored_path=str(path), version=1)
     monkeypatch.setattr(DashboardService, "ensure_dataset_for_dashboard", classmethod(lambda *_: dataset))
-    actual_read = pd.read_parquet
+    from app.services import dashboard_service
+    actual_read = dashboard_service.read_parquet
     projections = []
     def read(path, **kwargs):
         projections.append(kwargs.get("columns"))
         return actual_read(path, **kwargs)
-    monkeypatch.setattr(pd, "read_parquet", read)
+    monkeypatch.setattr(dashboard_service, "read_parquet", read)
     definition = chart(filters_json=filters)
     assert DashboardService.build_chart_data(None, definition, 1) == json_value(DashboardService._build_pandas_chart(frame, definition))
     assert projections == [["region", "revenue"]]

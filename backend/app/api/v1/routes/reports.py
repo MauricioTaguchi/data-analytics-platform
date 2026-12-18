@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -164,15 +164,18 @@ def download_report(
 @router.delete("/{report_id}", status_code=204)
 def delete_report(
     report_id: int,
+    project_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    JobService.lock_owner(db, user.id)
     report = (
         db.query(Report)
         .join(Project, Project.id == Report.project_id)
         .join(Dataset, Dataset.id == Report.dataset_id)
-        .filter(Dataset.deleted_at.is_(None))
-        .filter(Report.id == report_id, Project.owner_id == user.id, Project.deleted_at.is_(None))
+        .filter(Report.id == report_id, Report.project_id == project_id, Dataset.project_id == project_id,
+                Project.owner_id == user.id, Project.deleted_at.is_(None), Dataset.deleted_at.is_(None))
+        .with_for_update(of=Report)
         .first()
     )
     if not report:

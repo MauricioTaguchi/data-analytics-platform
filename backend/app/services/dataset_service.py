@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from io import BufferedRandom, TextIOWrapper
 import math
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 import re
 from typing import Any, Callable, Protocol
@@ -26,6 +26,8 @@ from app.models.project import Project
 from app.models.report import Report
 from app.models.transformation import Transformation
 from app.services.job_service import JobService
+from app.services import typed_import
+from app.services.operation_handlers import comparison_value, duplicate_mask
 from app.services.storage_service import storage
 from app.services.artifact_service import ArtifactService
 from app.services.dataset_audit_service import DatasetAuditService
@@ -176,6 +178,8 @@ class DatasetService:
         missing = pd.isna(value)
         if not hasattr(missing, "__len__") and bool(missing):
             return None
+        if isinstance(value, Integral) and abs(int(value)) >= 2**53:
+            return str(value)
         if isinstance(value, Real) and not math.isfinite(value):
             return None
         if isinstance(value, (bytes, bytearray, memoryview)):
@@ -195,18 +199,6 @@ class DatasetService:
             # representation without depending on a framework JSON encoder.
             return str(value)[: settings.TRANSFORMATION_PREVIEW_MAX_CELL_CHARS]
         return value
-
-    @staticmethod
-    def _comparison_value(value):
-        """Hashable identities for the nested cells accepted by JSON/Parquet."""
-        if isinstance(value, dict):
-            return ("struct", tuple(sorted(
-                (str(key), DatasetService._comparison_value(item)) for key, item in value.items()
-            )))
-        if isinstance(value, (list, tuple, np.ndarray)):
-            return ("list", tuple(DatasetService._comparison_value(item) for item in value))
-        missing = pd.isna(value)
-        return None if not hasattr(missing, "__len__") and bool(missing) else value
 
     @classmethod
     def preview_records(cls, dataframe: pd.DataFrame) -> list[dict]:
@@ -377,15 +369,15 @@ class DatasetService:
                 DatasetService.preflight_binary_dataset(path)
             with pd.ExcelFile(path) as workbook:
                 DatasetService.validate_dataframe_structure(pd.read_excel(workbook, nrows=0))
-                dataframe = pd.read_excel(workbook, nrows=row_limit + 1)
+                dataframe = typed_import.read_workbook(workbook, row_limit)
         elif suffix == ".json":
             # The existing JSON contract accepts arrays and column-oriented
             # objects, not just JSONL. Keep that contract; this parser is eager
             # and remains subject to upload/worker limits.
-            dataframe = pd.read_json(path)
+            dataframe = typed_import.read_json(path)
         elif suffix == ".parquet":
             DatasetService.preflight_binary_dataset(path)
-            dataframe = pd.read_parquet(path)
+            dataframe = typed_import.read_parquet(path)
         else:
             raise ValueError("Unsupported file format.")
         DatasetService.validate_dataframe_structure(dataframe)
@@ -718,7 +710,7 @@ class DatasetService:
                     if remaining == 0 or group_start >= start + page_size:
                         break
                 page_frame = (
-                    pa.Table.from_batches(selected_batches).to_pandas()
+                    typed_import.arrow_frame(pa.Table.from_batches(selected_batches))
                     if selected_batches else pd.DataFrame(columns=preview_columns)
                 )
         else:
@@ -754,7 +746,7 @@ class DatasetService:
             try:
                 unique_count = int(series.nunique(dropna=True))
             except TypeError:
-                unique_count = int(series.map(cls._comparison_value).nunique(dropna=True))
+                unique_count = int(series.map(comparison_value).nunique(dropna=True))
             item: dict[str, Any] = {
                 "name": str(name),
                 "dtype": str(series.dtype),
@@ -781,10 +773,7 @@ class DatasetService:
                 )
             columns.append(item)
 
-        try:
-            duplicate_rows = int(dataframe.duplicated().sum())
-        except TypeError:
-            duplicate_rows = int(dataframe.map(cls._comparison_value).duplicated().sum())
+        duplicate_rows = int(duplicate_mask(dataframe).sum())
         missing_cells = int(dataframe.isna().sum().sum())
         non_finite_cells = sum(item.get("non_finite_count", 0) for item in columns)
         quality_score = max(

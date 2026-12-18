@@ -134,6 +134,9 @@ for _definition in (
     OperationDefinition("cast_types", "1.0.0", CastTypesParameters, ("pandas",), True, True, False, handlers.cast_types_v1),
 ):
     OPERATION_REGISTRY.register(_definition)
+OPERATION_REGISTRY.register(OperationDefinition(
+    "drop_duplicates", "1.1.0", DropDuplicatesParameters, ("pandas",), False, True, True, handlers.drop_duplicates_v1_1,
+))
 OPERATIONS = OPERATION_REGISTRY.current
 
 ENGINE_FORMATS = MappingProxyType({

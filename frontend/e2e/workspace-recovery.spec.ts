@@ -81,3 +81,93 @@ for (const [status, label] of [["FAILURE", "Failed"], ["CANCELLED", "Cancelled"]
     await expect(card.getByRole("progressbar")).toHaveCount(0);
   });
 }
+
+async function openDelivery(page: Page, section: "Reports" | "Dashboards") {
+  const menu = page.getByRole("button", { name: "Open menu", exact: true });
+  if (await menu.isVisible() && !await page.locator(".sidebar.open").count()) await menu.click();
+  await page.getByRole("navigation", { name: "Workspace", exact: true }).getByRole("button", { name: section }).click();
+}
+
+test("switching projects hides old reports and scopes confirmed deletion to the new project", async ({ page }) => {
+  const deletions: string[] = [];
+  const report = (project: number) => ({
+    id: 86 + project, project_id: project, dataset_id: 10 + project, dataset_version: 6,
+    source_filename: `sales-${project}.csv`, status: "completed", created_at: "2026-01-01T10:00:00Z",
+  });
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "DELETE") {
+      deletions.push(url.pathname + url.search);
+      return route.fulfill({ status: 204 });
+    }
+    if (url.pathname.endsWith("/reports/project/1")) return json(route, [report(1)]);
+    if (url.pathname.endsWith("/reports/project/2")) {
+      await wait;
+      return json(route, deletions.length ? [] : [report(2)]);
+    }
+    return commonApi(route);
+  });
+  await connect(page);
+  await openDelivery(page, "Reports");
+  const list = page.locator(".report-list");
+  const remove = list.getByRole("button", { name: "Delete", exact: true });
+  await expect(list).toContainText("Report #87");
+  await page.getByLabel("Project", { exact: true }).selectOption("2");
+  await expect(list).toContainText("Loading reports");
+  await expect(list).not.toContainText("Report #87");
+  await expect(remove).toHaveCount(0);
+  await expect(list.getByRole("button", { name: "Download" })).toHaveCount(0);
+  release();
+  await expect(list).toContainText("sales-2.csv · Revision 6");
+  await remove.click();
+  const confirmation = page.getByRole("dialog", { name: "Delete report #88?" });
+  await expect(confirmation).toContainText("Second project");
+  await expect(confirmation).toContainText("sales-2.csv");
+  await expect(confirmation.getByRole("button", { name: "Keep report" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toBeHidden();
+  expect(deletions).toEqual([]);
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Delete report" }).click();
+  await expect(list).toContainText("No generated reports");
+  expect(deletions).toEqual(["/api/v1/reports/88?project_id=2"]);
+});
+
+test("a late report response cannot replace the new project list", async ({ page }) => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  let started = false;
+  let finished = false;
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/reports/project/1")) {
+      started = true;
+      await wait;
+      await json(route, [{ id: 87, project_id: 1, status: "completed" }]).catch(() => undefined);
+      finished = true;
+      return;
+    }
+    if (path.endsWith("/reports/project/2")) return json(route, []);
+    return commonApi(route);
+  });
+  await connect(page);
+  await openDelivery(page, "Reports");
+  await expect.poll(() => started).toBe(true);
+  await page.getByLabel("Project", { exact: true }).selectOption("2");
+  await expect(page.locator(".report-list")).toContainText("No generated reports");
+  release();
+  await expect.poll(() => finished).toBe(true);
+  await expect(page.locator(".report-list")).toContainText("No generated reports");
+  await expect(page.locator(".report-actions")).toHaveCount(0);
+});
+
+test("signing in without a selected dataset keeps sample charts local", async ({ page }) => {
+  await page.route("**/api/v1/**", commonApi);
+  await connect(page);
+  await openDelivery(page, "Dashboards");
+  await page.getByRole("button", { name: "Build chart", exact: true }).click();
+  await expect(page.locator(".chart-canvas")).toContainText("from the local preview");
+  await expect(page.locator(".chart-config .status-pill")).toHaveText("Local preview");
+});

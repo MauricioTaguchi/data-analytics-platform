@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 from app.core.config import settings
 
-CACHE_VERSION = 2  # Older CSV previews may contain rounded or inconsistently typed identifiers.
+CACHE_VERSION = 3  # Earlier previews could erase text padding or round nullable integer IDs.
 CACHE_ROWS = 100
 CACHE_MAX_BYTES = 256 * 1024
 

@@ -12,6 +12,21 @@ describe("versioned operation forms", () => {
     expect(() => typedScalar("Infinity", "number")).toThrow("finite");
     expect(() => typedScalar("yes", "boolean")).toThrow("true or false");
   });
+  it.each(["9007199254740993", "-9007199254740993", "9.007199254740993e15"])("keeps an unsafe id %s out of numeric operations", (value) => {
+    const entry = { column: "id", type: "number" as const, value };
+    expect(() => buildOperationParameters(definition("fill_nulls"), { ...draft(), entries: [entry] }, ["id"])).toThrow("Choose Text");
+    expect(typedScalar(value, "text")).toBe(value);
+    expect(() => applyLocalParameters([{ id: value }], "cast_types", { mapping: { id: "float64" } })).toThrow("safely");
+  });
+  it("accepts safe boundaries and preserves text identifiers in JSON", () => {
+    expect(typedScalar("9007199254740991", "number")).toBe(Number.MAX_SAFE_INTEGER);
+    expect(typedScalar("-9007199254740991", "number")).toBe(Number.MIN_SAFE_INTEGER);
+    expect(typedScalar("0.001", "number")).toBe(0.001);
+    const remote = { ...definition("fill_nulls"), parameters_schema: { type: "object" } };
+    const params = (json: string) => buildOperationParameters(remote, { ...draft(), json }, []);
+    expect(() => params('{"id":9007199254740993}')).toThrow("safely");
+    expect(params('{"id":"9007199254740993"}')).toEqual({ id: "9007199254740993" });
+  });
   it("sends multi-column scalar maps without changing their declared types", () => {
     expect(buildOperationParameters(definition("fill_nulls"), { ...draft(), entries: [{ column: "id", value: "001", type: "text" }, { column: "active", value: "false", type: "boolean" }] }, ["id", "active"])).toEqual({ values: { id: "001", active: false } });
   });

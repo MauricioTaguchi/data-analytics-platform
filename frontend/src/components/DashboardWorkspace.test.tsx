@@ -141,8 +141,41 @@ describe("DashboardWorkspace", () => {
       values: [2, 1, 0],
     });
     for (const aggregation of ["mean", "min", "max"] as const) {
-      expect(buildLocalChartData(rowsWithEmptyGroup, "category", "total", aggregation).labels).toEqual(["Computers", "Furniture"]);
+      const data = buildLocalChartData(rowsWithEmptyGroup, "category", "total", aggregation);
+      expect(data.labels).toEqual(["Computers", "Furniture", "Services"]);
+      expect(data.values[2]).toBeNull();
     }
+  });
+
+  it.each(["mean", "min", "max"] as const)("keeps missing months as gaps in a %s series", (aggregation) => {
+    const data = buildLocalChartData([
+      { month: "January", amount: 10 }, { month: "February", amount: null }, { month: "March", amount: 30 },
+    ], "month", "amount", aggregation, "line");
+    expect(data.labels).toEqual(["January", "February", "March"]);
+    expect(data.values).toEqual([10, null, 30]);
+    const markup = renderToStaticMarkup(<ChartVisual data={data} type="line" />);
+    expect(markup).toContain("February</th><td>Unavailable");
+    expect(markup).not.toContain("<polyline");
+  });
+
+  it("keeps small KPI totals visible and exposes the underlying value", () => {
+    const data = buildLocalChartData([{ n: 0.001 }, { n: 0.002 }], "n", "n", "sum", "kpi");
+    const markup = renderToStaticMarkup(<ChartVisual data={data} type="kpi" />);
+    expect(markup).toContain("<strong>0.003</strong>");
+    expect(markup).toContain("View exact value");
+    const precise = renderToStaticMarkup(<ChartVisual data={{...data, values: [1 / 3]}} type="kpi" />);
+    expect(precise).toContain(String(1 / 3));
+  });
+
+  it.each([
+    [0.001, 0.002],
+    [1.0000000000001, 1.0000000000002],
+    [-1e308, 1e308],
+  ])("distinguishes histogram intervals between %s and %s", (min, max) => {
+    const data = buildLocalChartData([{ n: min }, { n: max }], "n", "n", "count", "histogram");
+    expect(new Set(data.labels).size).toBe(10);
+    expect(data.labels.join(" ")).not.toMatch(/NaN|Infinity/);
+    expect(data.values).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
   });
 
   it("renders an unavailable KPI instead of inventing a zero", () => {

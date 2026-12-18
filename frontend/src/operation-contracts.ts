@@ -37,9 +37,17 @@ export function parameterShape(definition: OperationDefinition) {
   return { kind: "json" as const };
 }
 
+function validateNumber(value: number) {
+  if (!Number.isFinite(value)) throw new Error("Enter a finite numeric value.");
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    throw new Error("This integer cannot be represented safely. Choose Text for identifiers or quote it in JSON.");
+  }
+  return value;
+}
+
 export function parseFiniteJson(text: string): unknown {
   return JSON.parse(text, (_key, value: unknown) => {
-    if (typeof value === "number" && !Number.isFinite(value)) throw new Error("JSON numbers must be finite.");
+    if (typeof value === "number") return validateNumber(value);
     return value;
   });
 }
@@ -50,8 +58,8 @@ export function typedScalar(value: string, type: ScalarType): string | number | 
     return value === "true";
   }
   if (type === "number") {
-    if (value.trim() === "" || !Number.isFinite(Number(value))) throw new Error("Enter a finite numeric value.");
-    return Number(value);
+    if (value.trim() === "") throw new Error("Enter a finite numeric value.");
+    return validateNumber(Number(value));
   }
   return value;
 }
@@ -107,6 +115,6 @@ export function applyLocalParameters(rows: DataRow[], operation: string, paramet
     }
     const numeric = typeof value === "string" && !value.trim() ? NaN : Number(value);
     if (!Number.isFinite(numeric) || (target === "int64" && !Number.isSafeInteger(numeric))) throw new Error(`Column ${key} contains a value that cannot be converted safely.`);
-    return [key, numeric];
+    return [key, validateNumber(numeric)];
   })));
 }

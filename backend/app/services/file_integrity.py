@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import stat
+from typing import BinaryIO
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class VerifiedFile:
             raise ValueError("The snapshot changed during verification; the active dataset was not changed.")
 
 
-def digest_file(path: str | Path) -> VerifiedFile:
+def digest_file(path: str | Path, *, copy_to: BinaryIO | None = None) -> VerifiedFile:
     """Stream bytes outside account/dataset locks and detect concurrent replacement."""
     path = Path(path)
     try:
@@ -36,6 +37,8 @@ def digest_file(path: str | Path) -> VerifiedFile:
                 raise OSError("Snapshot changed while opening.")
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 digest.update(chunk)
+                if copy_to is not None:
+                    copy_to.write(chunk)
         result = VerifiedFile(before.st_size, digest.hexdigest(), before.st_dev, before.st_ino, before.st_mtime_ns)
         result.assert_unchanged(path)
         return result

@@ -201,9 +201,19 @@ def _source_identity() -> dict:
     for path in sorted((root / "app").rglob("*.py")):
         digest.update(path.relative_to(root).as_posix().encode())
         digest.update(path.read_bytes())
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=True).stdout
-    return {"base_commit": commit, "working_tree_modified": bool(dirty), "application_source_sha256": digest.hexdigest()}
+    # Release archives and runtime images can lack Git. Keep the code digest
+    # and mark unavailable metadata explicitly, even inside an unrelated checkout.
+    identity: dict = {"base_commit": None, "working_tree_modified": None, "application_source_sha256": digest.hexdigest()}
+    if not (root.parent / ".git").exists():
+        return identity
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+                                text=True, check=True, timeout=5).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True,
+                               text=True, check=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return identity
+    return identity | {"base_commit": commit, "working_tree_modified": bool(dirty)}
 
 
 def run_benchmark(row_counts: list[int], repetitions: int) -> dict:

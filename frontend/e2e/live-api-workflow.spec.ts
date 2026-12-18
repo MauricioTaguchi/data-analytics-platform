@@ -161,10 +161,16 @@ liveTest("authenticated workflow persists transformations and undo before report
   await page.getByRole("button", { name: "Build chart" }).click();
   await expect(page.getByRole("img", { name: "Generated data chart" })).toBeVisible();
 
+  await expect(page.locator(".chart-config .status-pill")).toHaveText("Persisted");
   await openSection(page, "Reports");
   await page.getByRole("button", { name: "Generate PDF" }).click();
   await expect(page.getByText("The PDF report is ready to download.")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: "Download" }).first()).toBeEnabled();
+  await page.locator(".report-list").getByRole("button", { name: "Delete", exact: true }).click();
+  const reportDeletion = page.getByRole("dialog", { name: /Delete report #/ });
+  await expect(reportDeletion).toContainText("sales.csv");
+  await reportDeletion.getByRole("button", { name: "Delete report", exact: true }).click();
+  await expect(page.locator(".report-list")).toContainText("No generated reports");
 
   await page.getByRole("button", { name: "Delete dataset", exact: true }).click();
   const datasetDeletion = page.getByRole("dialog", { name: "Delete dataset?", exact: true });

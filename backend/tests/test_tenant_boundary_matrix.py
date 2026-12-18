@@ -67,7 +67,7 @@ def private_resources(tmp_path):
     ("GET", "/reports/project/{project}", None),
     ("GET", "/reports/{report}", None),
     ("GET", "/reports/{report}/download", None),
-    ("DELETE", "/reports/{report}", None),
+    ("DELETE", "/reports/{report}?project_id={project}", None),
     ("GET", "/dashboards/project/{project}", None),
     ("GET", "/dashboards/{dashboard}/charts", None),
     ("GET", "/dashboards/charts/{chart}/data", None),

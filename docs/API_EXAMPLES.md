@@ -41,6 +41,12 @@ The importer checks the entire column, including rows beyond the eight-row previ
 
 Reopening a project or undoing a transformation reads the original bytes with the saved import options. An existing Parquet revision that already lost precision cannot recover the missing digits. Reimport the original CSV or restore the original revision and repeat the transformation.
 
+### Preserve identifiers in Excel, JSON and Parquet
+
+Keep identifiers as text at the source. An Excel cell containing the text `0012` stays distinct from `12`; a numeric cell formatted to look like `0012` contains only the number 12. JSON strings retain their original spelling, including date-like strings. Integer columns with missing values keep their integer type in JSON and Parquet. For browser previews, integers outside the JavaScript safe range are displayed as text. The complete Parquet export retains their integer values.
+
+For example, two orders with text codes `0012` and `12`, each worth 10, must still total 20 after removing duplicate rows. The [round-trip tests](../backend/tests/test_import_identity.py) compare the import, quality result, preview and exported records. If an old export already lost digits, repeat the transformation from the original. Existing generated files and stored profiles are not rewritten on upgrade.
+
 ## Preview and enqueue a transformation
 
 ```bash
@@ -57,6 +63,8 @@ curl -X POST http://localhost:8000/api/v1/datasets/1/transform \
 ```
 
 Use the returned `task_id` with the job endpoint before requesting the refreshed dataset preview.
+
+New `drop_duplicates` jobs use version 1.1.0. The profiler and transformation compare all fields, including nested arrays and objects. Object property order is immaterial. Array order matters. The first record keeps its original structure. Jobs admitted under version 1.0.0 retain their original handler.
 
 ## Core API workflow
 
@@ -84,7 +92,9 @@ The running API serves request and response schemas at [localhost:8000/docs](htt
 | Create a dashboard | `POST /api/v1/dashboards` |
 | Add a chart | `POST /api/v1/dashboards/{id}/charts` |
 | Enqueue a PDF report | `POST /api/v1/reports/project/{project_id}/dataset/{dataset_id}` |
-| Remove a terminal report and release storage | `DELETE /api/v1/reports/{report_id}` |
+| Remove a terminal report and release storage | `DELETE /api/v1/reports/{report_id}?project_id={project_id}` |
+
+When deleting a report, pass the active project ID. A missing or invalid ID returns 422. A report outside the active project returns 404, including one owned by the same account. A running report must finish or be cancelled before deletion.
 
 Send the current revision in the undo request, for example `{"expected_version": 3}`. If the connection drops after the server commits the change, retry with the same `Idempotency-Key` to retrieve the [original receipt](AUDIT_RECEIPTS.md). Undo restores the prior contents and advances the revision number.
 
