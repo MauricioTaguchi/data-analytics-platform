@@ -9,7 +9,11 @@ ignore = ["E501", "B008"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
-filterwarnings = ["error::DeprecationWarning"]
+# Starlette reports its test-client deprecations as UserWarning.
+filterwarnings = [
+    "error::DeprecationWarning",
+    "error::starlette.exceptions.StarletteDeprecationWarning",
+]
 
 [tool.coverage.run]
 branch = true
