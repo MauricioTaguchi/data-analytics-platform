@@ -67,10 +67,10 @@ def _reconcile_jobs(db, limit: int = 100) -> list[JobRecord]:
     outcomes = OutboxService.reconcile(db, limit=limit)
     terminal = []
     for task_id in outcomes["failed"]:
-        job = JobService.get(db, task_id)
-        if job:
-            _reconcile_job_target(db, job, cancelled=False, error_message=job.error_message or "Retry budget exhausted.")
-            terminal.append(job)
+        failed = JobService.get(db, task_id)
+        if failed is not None:
+            _reconcile_job_target(db, failed, cancelled=False, error_message=failed.error_message or "Retry budget exhausted.")
+            terminal.append(failed)
     now = database_now(db)
     cancellations = (db.query(JobRecord)
         .execution_options(populate_existing=True)

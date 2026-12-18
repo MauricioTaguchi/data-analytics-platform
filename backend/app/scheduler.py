@@ -90,16 +90,14 @@ class Scheduler:
     def unhealthy_actions(self, now: float | None = None) -> list[str]:
         now = time.monotonic() if now is None else now
         with self.lock:
-            return [
-                action.name
-                for action in self.actions
-                if not self.threads[action.name].is_alive()
-                or (
-                    self.states[action.name].running
-                    and self.states[action.name].started_at is not None
-                    and now - self.states[action.name].started_at > action.max_runtime
-                )
-            ]
+            unhealthy = []
+            for action in self.actions:
+                state = self.states[action.name]
+                start = state.started_at
+                overdue = state.running and start is not None and now - start > action.max_runtime
+                if overdue or not self.threads[action.name].is_alive():
+                    unhealthy.append(action.name)
+            return unhealthy
 
     def write_heartbeat(self) -> None:
         with self.lock:
