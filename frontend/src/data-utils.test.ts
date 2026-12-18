@@ -201,3 +201,42 @@ describe("CSV byte decoding", () => {
     await expect(readCsvFile(new Blob([new Uint8Array([0xff, 0xfe])]))).rejects.toThrow("UTF-8");
   });
 });
+
+describe("CSV integrity across import, export and reimport", () => {
+  it("keeps blank one-column rows in the dialog import path", () => {
+    const original = 'id\nA\n""\nB\n';
+    const { columns, rows } = parseCsvImport(original, suggestCsvOptions({ text: original, truncated: false }));
+    expect(rows).toEqual([{ id: "A" }, { id: null }, { id: "B" }]);
+    const text = exportCsvText(rows, columns);
+    const sample = { text, truncated: false };
+    const options = suggestCsvOptions(sample);
+    expect(previewCsvSample(sample, options).rows).toEqual(rows);
+    expect(parseCsvImport(text, options).rows).toEqual(rows);
+  });
+
+  it("keeps quoted identifiers and literal missing markers distinct from missing cells", () => {
+    const rows = [{ id: "NA", code: "true", cost: "19.90" }, { id: null, code: "TRUE", cost: "20.00" }];
+    const text = exportCsvText(rows, ["id", "code", "cost"]);
+    const options = suggestCsvOptions({ text, truncated: false });
+    expect(parseCsvImport(text, options).rows).toEqual(rows);
+  });
+
+  it.each([
+    ["1", "0001"],
+    ["9007199254740992.0", "9007199254740993.0"],
+    ["9.007199254740992e15", "9.007199254740993e15"],
+  ])("protects late codes %s and %s from numeric coercion", (first, second) => {
+    const text = ["id,total", ...Array.from({ length: 8 }, (_, i) => `${i + 2},10`),
+      `${first},25`, `${second},25`, "NA,5", ",5"].join("\n");
+    const options = suggestCsvOptions({ text, truncated: false });
+    const { rows } = parseCsvImport(text, options);
+    expect(rows.slice(-4).map((row) => row.id)).toEqual([first, second, "NA", null]);
+    expect(calculateQuality(rows).duplicateCount).toBe(0);
+  });
+
+  it("lets a user explicitly infer a padded number but protects large IDs", () => {
+    const text = "id,code\n9007199254740993,0001";
+    const options = { ...suggestCsvOptions({ text, truncated: false }), text_columns: [], infer_columns: ["id", "code"] };
+    expect(parseCsvImport(text, options).rows).toEqual([{ id: "9007199254740993", code: 1 }]);
+  });
+});

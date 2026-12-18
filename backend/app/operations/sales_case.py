@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +16,14 @@ from app.services.dashboard_service import DashboardService
 from app.services.dataset_service import DatasetService
 
 SOURCE = Path(__file__).resolve().parents[3] / "frontend/src/samples/sales-replay.csv"
+ORDER_FIELDS = ("order_date", "customer", "product", "category", "total", "channel", "state")
+_MONITOR = ("2024-01-02", "Carla Lima", "24-inch Monitor", "Computers", 699, "Online", "MG")
+EXPECTED_ORDERS = {
+    100002: ("2024-01-02", "John Santos", "Office Chair", "Furniture", 899.90, "Retail", "RJ"),
+    100003: _MONITOR,
+    100004: ("2024-01-03", "Lucas Rocha", "Mechanical Keyboard", "Accessories", None, "Online", "SP"),
+    100005: _MONITOR,
+}
 
 
 def _chart(kind, aggregation):
@@ -58,30 +65,19 @@ def _check_orders(frame: pd.DataFrame, cleaned: pd.DataFrame) -> None:
     """The same channel totals can hide different purchases or a different missing amount."""
     duplicates = frame.loc[frame.duplicated(), "order_id"].tolist()
     orders = cleaned.set_index("order_id")
-    if duplicates != [100002] or set(orders.index) != {100002, 100003, 100004, 100005}:
+    if duplicates != [100002] or not orders.index.is_unique or set(orders.index) != set(EXPECTED_ORDERS):
         raise ValueError("The duplicate and remaining IDs must match the documented orders.")
-
-    monitors = orders.loc[[100003, 100005]]
-    same_purchase_details = (
-        monitors["total"].eq(699).all()
-        and monitors["channel"].eq("Online").all()
-        and monitors["product"].eq("24-inch Monitor").all()
-        and monitors[["customer", "order_date"]].notna().all().all()
-        and monitors["customer"].nunique() == 1
-        and monitors["order_date"].nunique() == 1
-    )
-    missing_keyboard_price = (
-        pd.isna(orders.at[100004, "total"])
-        and orders.at[100004, "channel"] == "Online"
-        and orders.at[100004, "product"] == "Mechanical Keyboard"
-    )
-    if not same_purchase_details or not missing_keyboard_price or orders.at[100002, "product"] != "Office Chair":
-        raise ValueError("The purchases no longer match the documented orders.")
+    for order_id, expected in EXPECTED_ORDERS.items():
+        observed = tuple(None if pd.isna(item) else item for item in orders.loc[order_id, list(ORDER_FIELDS)])
+        if observed != expected:
+            raise ValueError("The purchases no longer match the documented orders.")
 
 
 def reproduce_case(source: Path = SOURCE):
     original = source.read_bytes()
-    frame = pd.read_csv(source)
+    frame = DatasetService.read_dataframe(source)
+    if set(frame.columns) != {"order_id", *ORDER_FIELDS}:
+        raise ValueError("The columns no longer match the documented orders.")
     cleaned = DatasetService.apply_operation(frame, "drop_duplicates", {})
     with tempfile.TemporaryDirectory() as directory:
         before = _snapshot(frame, Path(directory) / "before.parquet")
@@ -92,8 +88,7 @@ def reproduce_case(source: Path = SOURCE):
         actual = snapshot["channel_totals_brl"]
         if (
             snapshot["rows"] != count
-            or set(actual) != set(expected)
-            or any(not math.isclose(actual[channel], value, abs_tol=1e-8) for channel, value in expected.items())
+            or actual != expected
         ):
             raise ValueError("The synthetic case no longer matches its documented before/after values.")
         if snapshot["missing_amounts"] != 1:

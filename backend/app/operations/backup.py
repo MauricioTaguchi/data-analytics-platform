@@ -386,6 +386,7 @@ def main() -> None:
     restore.add_argument("--directory", type=Path, required=True)
     restore.add_argument("--trusted-backup", action="store_true")
     args = parser.parse_args()
+    result: dict[str, object]
     try:
         if args.command == "check-idle":
             parameters = _connection_parameters(os.environ.get("DATABASE_URL", ""))

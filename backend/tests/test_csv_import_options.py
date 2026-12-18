@@ -107,3 +107,70 @@ def test_streamed_csv_preserves_utf8_across_single_byte_chunks(tmp_path):
     ))
     assert size == len(payload)
     assert path.read_bytes() == payload
+
+
+@pytest.mark.parametrize("options", [None, {"delimiter": ",", "decimal": ".", "text_columns": []}])
+@pytest.mark.parametrize("left, right", [
+    ("9007199254740992", "9007199254740993"),
+    ("9007199254740992.0", "9007199254740993.0"),
+    ("9.007199254740992e15", "9.007199254740993e15"),
+    ("0012", "12"),
+])
+def test_csv_automatic_text_protection_is_consistent_across_workflows(tmp_path, options, left, right):
+    from app.services.quality_service import evaluate_quality
+
+    path = tmp_path / "orders.csv"
+    rows = ["id,total", *(f"{i},10" for i in range(1, 9)), f"{left},25", f"{right},25", "NA,5", ",5"]
+    path.write_text("\n".join(rows), encoding="utf-8")
+    source = SimpleNamespace(stored_path=str(path), csv_options=options)
+    assert DatasetService.inspect_staged_dataset(source)["rows"] == 12
+    data = DatasetService.read_snapshot(source)
+    clean = DatasetService.apply_operation(data, "drop_duplicates", {})
+    assert clean["total"].sum() == 140
+    assert [row["id"] for row in DatasetService.preview_records(clean.tail(4))] == [left, right, "NA", None]
+    rules = [{"id": "order_id_unique", "kind": "unique", "column": "id"}]
+    assert evaluate_quality(path, rules, options)["rules"][0]["passed"]
+
+
+@pytest.mark.parametrize("contents", ["id,total\nA,10,20\nB,10,20", "id,total\nA,10\nB", "id,id\nA,10"])
+def test_default_csv_import_validates_the_entire_layout(tmp_path, contents):
+    path = tmp_path / "orders.csv"
+    path.write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError, match="fields|column names"):
+        DatasetService.inspect_staged_dataset(SimpleNamespace(stored_path=str(path)))
+
+
+def test_csv_repeated_ids_across_inference_blocks_are_detected(tmp_path):
+    from app.services.quality_service import evaluate_quality
+
+    path = tmp_path / "codes.csv"
+    # Sixteen fields put a block boundary after 32,768 rows with Pandas 2.2.
+    with path.open("w", encoding="utf-8") as stream:
+        stream.write("id," + ",".join(f"v{n}" for n in range(15)) + "\n")
+        for identifier in [*range(1, 32_769), 1, "A"]:
+            stream.write(str(identifier) + ",1" * 15 + "\n")
+    rules = [{"id": "check_ids", "kind": "unique", "column": "id"}]
+    assert evaluate_quality(path, rules)["rules"][0]["violation_count"] == 1
+    frame = DatasetService.read_dataframe(path)
+    clean = DatasetService.apply_operation(frame, "drop_duplicates", {})
+    assert len(clean) == 32_769
+    assert clean["id"].iloc[[0, -1]].tolist() == ["1", "A"]
+
+
+def test_explicit_numeric_inference_can_drop_padding_but_never_precision(tmp_path):
+    from app.schemas.dataset import CsvImportOptions
+
+    options = CsvImportOptions(infer_columns=["id", "code"]).model_dump()
+    path = tmp_path / "orders.csv"
+    path.write_text("id,code\n9007199254740993,0001\n", encoding="utf-8")
+    assert DatasetService.read_dataframe(path, options).to_dict("records") == [{"id": "9007199254740993", "code": 1}]
+    with pytest.raises(ValueError, match="both text and inference"):
+        CsvImportOptions(text_columns=["id"], infer_columns=["id"])
+
+
+@pytest.mark.parametrize("prefix", [b"", b"\r\n"])
+def test_single_column_export_keeps_null_records(tmp_path, prefix):
+    path = tmp_path / "single.csv"
+    path.write_bytes(prefix + b'"id"\r\n"A"\r\n\r\n"B"\r\n')
+    frame = DatasetService.read_dataframe(path, {"delimiter": ",", "decimal": ".", "text_columns": ["id"]})
+    assert DatasetService.preview_records(frame) == [{"id": "A"}, {"id": None}, {"id": "B"}]

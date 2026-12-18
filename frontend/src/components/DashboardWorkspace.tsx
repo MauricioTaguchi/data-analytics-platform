@@ -131,9 +131,9 @@ export function buildLocalChartData(rows: DataRow[], xColumn: string, yColumn: s
     });
     return localMetric({ labels, values: counts, rows: [] }, rows, xColumn, yColumn, aggregation, type, values.length);
   }
-  const groups = new Map<string, ChartAccumulator>();
+  const groups = new Map<string | null, ChartAccumulator>();
   for (const row of rows) {
-    const key = String(row[xColumn] ?? "Unknown");
+    const key = row[xColumn] == null ? null : String(row[xColumn]);
     const raw = row[yColumn];
     const parsed = finiteNumber(typeof raw === "boolean" ? Number(raw) : raw);
     const hasValue = parsed !== null;
@@ -157,10 +157,13 @@ export function buildLocalChartData(rows: DataRow[], xColumn: string, yColumn: s
       });
     }
   }
-  const labels = [...groups.entries()]
+  const keys = [...groups.entries()]
     .filter(([, group]) => aggregation === "sum" || aggregation === "count" || group.numericCount > 0)
     .map(([label]) => label);
-  const values = labels.map((label) => {
+  let missingLabel = "(Missing)";
+  while (groups.has(missingLabel)) missingLabel += " (null)";
+  const labels = keys.map((key) => key ?? missingLabel);
+  const values = keys.map((label) => {
     const group = groups.get(label)!;
     if (aggregation === "count") return group.count;
     if (aggregation === "mean") return group.numericCount ? group.sum / group.numericCount : 0;

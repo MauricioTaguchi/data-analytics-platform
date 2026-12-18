@@ -105,7 +105,7 @@ def test_invalid_token_cannot_revoke_live_family(client, operation, invalid_clai
 def test_unsigned_or_malformed_token_cannot_revoke_live_family(client, operation):
     original = register(client)["refresh_token"]
     current = refresh(client, original).json()["refresh_token"]
-    forged = jwt.encode(claims(original), "incorrect-signing-key", algorithm=ALGORITHM)
+    forged = jwt.encode(claims(original), "intentionally-incorrect-signing-key-for-test", algorithm=ALGORITHM)
     for invalid in ["invalid-token", forged]:
         assert client.post(f"/api/v1/auth/{operation}", json={"refresh_token": invalid}).status_code == 401
     assert refresh(client, current).status_code == 200

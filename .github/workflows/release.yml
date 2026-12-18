@@ -85,12 +85,12 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: analytics_release
+          POSTGRES_DB: analytics_test
           POSTGRES_USER: analytics
           POSTGRES_PASSWORD: analytics
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U analytics -d analytics_release"
+          --health-cmd "pg_isready -U analytics -d analytics_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
@@ -103,7 +103,7 @@ jobs:
         working-directory: backend
     env:
       PYTHONPATH: .
-      DATABASE_URL: postgresql+psycopg2://analytics:analytics@localhost:5432/analytics_release
+      DATABASE_URL: postgresql+psycopg2://analytics:analytics@localhost:5432/analytics_test
       SECRET_KEY: release-validation-only-secret
       REDIS_URL: redis://localhost:6379/0
       CELERY_EAGER: "true"
@@ -119,13 +119,18 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - name: Install backend dependencies
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install -r requirements-dev.txt -r requirements-engines.txt
       - name: Validate migrations and backend quality
+        env:
+          DATAFLOW_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: |
           python -m alembic upgrade head
           python -m alembic check
-          python -m ruff check app tests
-          python -m mypy app/core app/services/storage_service.py app/schemas
+          python -m ruff check app tests integration probes
+          python -m mypy app
+          python -I -B probes/check_test_isolation.py
+          python -I -B probes/check_csv.py
+          python -I -B probes/check_import_recovery.py
           python -m pytest --cov=app --cov-fail-under=70
           python -m pip_audit -r requirements.txt
 

@@ -12,11 +12,16 @@ Thank you for improving DataFlow. Changes should keep the project reproducible, 
 
 ### Backend checks
 
+The unit suite uses a temporary SQLite database by default. To exercise PostgreSQL, set `DATAFLOW_TEST_DATABASE_URL` only for a disposable local database named `analytics_test`. Each test drops and rebuilds its tables. Alembic reads `DATABASE_URL` separately. Point it at the same disposable instance before checking migrations.
+
 ```bash
 cd backend
 python -m pip install -r requirements-dev.txt -r requirements-engines.txt
-python -m ruff check app tests integration
-python -m mypy app/core app/services/storage_service.py app/schemas
+python -m ruff check app tests integration probes
+python -m mypy app
+python -I -B probes/check_test_isolation.py
+python -I -B probes/check_csv.py
+python -I -B probes/check_import_recovery.py
 python -m pytest --cov=app --cov-fail-under=70
 python -m pip_audit -r requirements.txt
 ```

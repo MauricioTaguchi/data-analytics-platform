@@ -70,7 +70,7 @@ class CacheService:
         encoded = json.dumps(value, ensure_ascii=False, default=str)
         expires_in = ttl if ttl is not None else cls.DEFAULT_TTL_SECONDS
         try:
-            redis_client.setex(key, expires_in, encoded)
+            redis_client.set(key, encoded, ex=expires_in)
         except Exception as exc:
             _require_fallback_allowed(exc)
             fallback_ttl = min(expires_in, settings.CACHE_FALLBACK_TTL_SECONDS)

@@ -53,7 +53,8 @@ def collect_status(db: Session) -> dict:
     for start, end in db.query(JobRecord.started_at, JobRecord.finished_at).filter(
         JobRecord.finished_at.is_not(None), JobRecord.started_at.is_not(None)
     ).order_by(JobRecord.finished_at.desc()).limit(1_000):
-        durations.append(max(0.0, (end - start).total_seconds()))
+        if start is not None and end is not None:
+            durations.append(max(0.0, (end - start).total_seconds()))
     db.rollback()
     heartbeats, telemetry_available = process_heartbeats()
     counts = Counter(item.get("role") for item in heartbeats)
@@ -89,7 +90,7 @@ def processing_status(db: Session = Depends(get_db)) -> dict:
 @router.get("/metrics", dependencies=[Depends(require_metrics_token)])
 def metrics(db: Session = Depends(get_db)) -> Response:
     result = collect_status(db)
-    lines = []
+    lines: list[str] = []
 
     def gauge(name, value, help_text, labels=None):
         if not any(line == f"# TYPE {name} gauge" for line in lines):

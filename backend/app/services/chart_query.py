@@ -78,6 +78,16 @@ def bounded_result(labels, values, *, total_count=None, rows=None, omitted_count
             "omitted_count": omitted_count, "grouped_count": grouped_count}
 
 
+def category_labels(keys):
+    """Format missing groups without reusing a real category's label."""
+    labels = [None if pd.isna(key) else str(key) for key in keys]
+    used = set(labels)
+    missing = "(Missing)"
+    while missing in used:
+        missing += " (null)"
+    return [missing if label is None else label for label in labels]
+
+
 def pie_result(labels, values):
     if any(not isinstance(value, (int, float, Decimal)) or not math.isfinite(float(value)) or value < 0 for value in values):
         raise ValueError("Pie charts require finite, non-negative category values.")
@@ -357,8 +367,7 @@ def query_parquet(path: Path, chart) -> dict | None:
             total = connection.execute(f"SELECT COUNT(*) FROM ({grouped_query})", parameters).fetchone()[0]
             limit = 100
         rows = connection.execute(f"{grouped_query} ORDER BY label ASC NULLS LAST LIMIT {limit}", parameters).fetchall()
-        # Pandas represents missing group keys as nan (NaT for timestamps).
-        labels = [str(label) if label is not None else ("NaT" if kinds[chart.x_column] == "timestamp" else "nan") for label, _ in rows]
+        labels = category_labels(label for label, _ in rows)
         values = [json_value(value) for _, value in rows]
         if chart.chart_type == "pie" and total > 20:
             remaining = connection.execute(

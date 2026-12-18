@@ -169,7 +169,9 @@ def _prepare(record_id: str, lease: str) -> tuple[str, str, str | None] | None:
             _terminal(db, record, "cancelled")
             db.commit()
             return None
+        token: str | None
         if record.kind == "reset":
+            reset: PasswordResetToken | None
             if record.token_id is None:
                 token = secrets.token_urlsafe(32)
                 reset = PasswordResetToken(
