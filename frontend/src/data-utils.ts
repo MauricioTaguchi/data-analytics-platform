@@ -4,7 +4,8 @@ export type DataOperation = "drop_duplicates" | "fill_nulls" | "rename_columns" 
 export type OperationOptions = { column?: string; value?: string };
 
 function unsafeInteger(value: string) {
-  return /^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value));
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)
+    && Math.abs(Number(value)) > Number.MAX_SAFE_INTEGER;
 }
 
 function coerceValue(value: string) {
@@ -66,7 +67,7 @@ export function exportCsvText(rows: DataRow[], columns: string[]): string {
   return `${[columns.map(quote).join(","), ...rows.map((row) => columns.map((column) => encode(row[column])).join(","))].join("\r\n")}\r\n`;
 }
 
-export type CsvImportOptions = { delimiter: "," | ";" | "\t"; decimal: "." | ","; text_columns: string[] };
+export type CsvImportOptions = { delimiter: "," | ";" | "\t"; decimal: "." | ","; text_columns: string[]; infer_columns?: string[] };
 export type CsvSample = { text: string; truncated: boolean };
 type CsvField = { text: string; quoted: boolean };
 
@@ -102,7 +103,7 @@ function csvRecords(text: string, delimiter: string, preview: boolean, truncated
   };
   const finishRecord = (lineBreak = false) => {
     const hasContent = record.length > 0 || field.trim() !== "" || wasQuoted
-      || (!preserveSpaces && lineBreak && records[0]?.length === 1);
+      || (lineBreak && records[0]?.length === 1);
     finishField();
     if (hasContent) records.push(record);
     record = [];
@@ -144,7 +145,7 @@ function csvRecords(text: string, delimiter: string, preview: boolean, truncated
   for (const [index, values] of rows.entries()) {
     if (values.length !== columns.length) throw new Error(`CSV row ${index + 2} has ${values.length} fields; expected ${columns.length}.`);
   }
-  return { columns, rows };
+  return { columns, rows, quotedHeader: header.every((field) => field.quoted) };
 }
 
 export function parseCsvText(text: string, options?: CsvImportOptions): DataRow[] {
@@ -167,13 +168,18 @@ const decimalPatterns = {
 const csvMissingValues = new Set(["", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
   "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null"]);
 
-function interpretedRows(columns: string[], rows: CsvField[][], options: CsvImportOptions): DataRow[] {
+function interpretedRows(columns: string[], rows: CsvField[][], options: CsvImportOptions, preview = false): DataRow[] {
   const asText = new Set(options.text_columns);
+  const infer = new Set(options.infer_columns);
   const types = columns.map((column, index) => {
     if (asText.has(column)) return "text";
     const populated = rows.map((row) => row[index].text).filter((value) => !csvMissingValues.has(value)).map((value) => value.trim());
     // The first long ID may occur after the eight-row sample. Keep the column consistent.
-    if (populated.some(unsafeInteger)) return "text";
+    if (populated.some((value) => unsafeInteger(value.replace(options.decimal, "."))
+      || (!preview && !infer.has(column) && /^[+-]?0\d+$/.test(value)))) {
+      asText.add(column);
+      return "text";
+    }
     if (populated.length && populated.every((value) => /^(true|false)$/i.test(value))) return "boolean";
     if (populated.every((value) => decimalPatterns[options.decimal].test(value)
       && Number.isFinite(Number(value.replace(options.decimal, "."))))) return "number";
@@ -206,11 +212,19 @@ export function suggestCsvOptions(sample: CsvSample): CsvImportOptions {
   const cells = rows.flat().map((cell) => cell.text.trim());
   const commaDecimals = cells.some((value) => value.includes(",") && decimalPatterns[","].test(value));
   const pointDecimals = cells.some((value) => value.includes(".") && decimalPatterns["."].test(value));
-  const text_columns = columns.filter((_, index) => rows.some((row) => {
-    const value = row[index].text.trim();
-    return /^[+-]?0\d+$/.test(value) || unsafeInteger(value);
-  }));
-  return { delimiter, decimal: commaDecimals && !pointDecimals ? "," : ".", text_columns };
+  const decimal = commaDecimals && !pointDecimals ? "," : ".";
+  const text_columns = columns.filter((_, index) => {
+    const values = rows.map((row) => row[index]);
+    // Local exports quote all headers and strings, and leave numbers unquoted.
+    // Suggest text for quoted codes such as "NA", "true" and "19.90".
+    if (best?.quotedHeader && values.some((cell) => cell.quoted)
+      && values.every((cell) => cell.quoted || cell.text === "")) return true;
+    return values.some((cell) => {
+      const value = cell.text.trim();
+      return /^[+-]?0\d+$/.test(value) || unsafeInteger(value.replace(decimal, "."));
+    });
+  });
+  return { delimiter, decimal, text_columns };
 }
 
 export function parseCsvImport(text: string, options: CsvImportOptions) {
@@ -220,5 +234,5 @@ export function parseCsvImport(text: string, options: CsvImportOptions) {
 
 export function previewCsvSample(sample: CsvSample, options: CsvImportOptions) {
   const { columns, rows } = csvRecords(sample.text, options.delimiter, true, sample.truncated, true);
-  return { columns, rows: interpretedRows(columns, rows, options) };
+  return { columns, rows: interpretedRows(columns, rows, options, true) };
 }

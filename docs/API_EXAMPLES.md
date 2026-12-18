@@ -35,7 +35,11 @@ curl -X POST http://localhost:8000/api/v1/datasets/project/1 \
   --form-string 'csv_options={"delimiter":";","decimal":",","text_columns":["loja"]}'
 ```
 
-Comma, semicolon and tab delimiters are supported. Use `.` or `,` for the decimal mark. The import retains the original bytes and the selected interpretation when a project is reopened or a transformation is undone. Omitting the options preserves the original parser defaults for existing API clients.
+Comma, semicolon and tab delimiters are supported. Use `.` or `,` for the decimal mark. Without `csv_options`, the defaults are comma and decimal point. Every CSV import checks for unique nonempty column names and matching record widths. Blank records in a single-column export represent missing values.
+
+The importer checks the entire column, including rows beyond the eight-row preview. It preserves padded integer codes such as `0012` and values outside JavaScript's safe integer range as text. This keeps adjacent long IDs distinct even when a different record has a missing ID. The optional `infer_columns` list lets you request numeric inference for padded codes. For example, `{"infer_columns":["quantity"]}` lets `0003` become `3`. Large values remain protected. A column cannot appear in both lists. Use `text_columns` for other literal codes, including `NA`.
+
+Reopening a project or undoing a transformation reads the original bytes with the saved import options. An existing Parquet revision that already lost precision cannot recover the missing digits. Reimport the original CSV or restore the original revision and repeat the transformation.
 
 ## Preview and enqueue a transformation
 

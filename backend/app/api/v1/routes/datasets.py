@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated
@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import get_current_user
 from app.core.config import settings
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.models.dataset import Dataset
 from app.models.dataset_event import DatasetEvent
 from app.models.job import JobRecord
@@ -35,6 +35,7 @@ from app.schemas.dataset import (
     UndoRequest,
     UndoResponse,
 )
+from app.services.artifact_service import ArtifactService
 from app.services.dataset_audit_service import DatasetAuditService
 from app.services.preview_cache_service import PreviewCacheService
 from app.services.snapshot_service import SnapshotService
@@ -49,6 +50,7 @@ from app.services.job_service import (
     JobCapacityExceeded,
     JobService,
     TERMINAL_JOB_STATUSES,
+    database_now,
 )
 from app.services.outbox_service import OutboxService
 from app.services.operations import operation_catalog, validate_operation_capability
@@ -138,12 +140,33 @@ def dispatch_or_defer(db: Session, task_id: str, task) -> None:
 
 
 def fail_reserved_import(db: Session, task_id: str, owner_id: int, message: str) -> None:
-    """Persist an upload-admission failure without masking the original response."""
+    """Only an unattached reservation can fail during admission."""
     db.rollback()
-    job = JobService.owned(db, task_id, owner_id)
-    if job and job.status in ACTIVE_JOB_STATUSES:
-        JobService.fail(db, task_id, message)
-        db.commit()
+    JobService.fail_upload_reservation(db, task_id, owner_id, message)
+    db.commit()
+
+
+def recover_import_commit(task_id: str, owner_id: int, dataset_id: int, staged_path: Path) -> str | None:
+    """Resolve an ambiguous upload commit without unlinking a committed input."""
+    with SessionLocal() as recovery:
+        job = (recovery.query(JobRecord)
+               .filter_by(task_id=task_id, owner_id=owner_id, kind="import")
+               .with_for_update().first())
+        if job is None:
+            return None
+        if job.dataset_id == dataset_id:
+            # The worker may already have completed, or even advanced the head.
+            # The manifest retains the exact file admitted with this job.
+            if SnapshotService.manifest(recovery, dataset_id, staged_path) is not None:
+                return str(job.status)
+            return None
+        if job.dataset_id is None:
+            JobService.fail_upload_reservation(
+                recovery, task_id, owner_id, "Upload admission did not commit.",
+            )
+            ArtifactService.schedule_delete(recovery, staged_path, owner_id=owner_id)
+            recovery.commit()
+        return None
 
 
 def attach_reserved_import(
@@ -153,6 +176,8 @@ def attach_reserved_import(
     dataset_id: int,
 ) -> bool:
     """Attach a staged dataset only while its import reservation is pending."""
+    # Measure the deadline after any wait for cancellation or reconciliation.
+    JobService._lock_job(db, task_id)
     updated = (
         db.query(JobRecord)
         .filter(
@@ -160,12 +185,15 @@ def attach_reserved_import(
             JobRecord.owner_id == owner_id,
             JobRecord.kind == "import",
             JobRecord.status == "PENDING",
+            JobRecord.stage == "uploading",
             JobRecord.dataset_id.is_(None),
+            JobRecord.lease_expires_at > database_now(db),
         )
         .update(
             {
                 JobRecord.dataset_id: dataset_id,
                 JobRecord.stage: "dispatch_pending",
+                JobRecord.lease_expires_at: None,
             },
             synchronize_session=False,
         )
@@ -188,8 +216,9 @@ async def upload_dataset(
 ):
     # Validate the parent while authenticated admission holds the owner lock,
     # before reserving a job or staging bytes for a removed/foreign project.
+    owner_id = int(user.id)
     try:
-        DatasetService.ensure_project(db, project_id, user.id)
+        DatasetService.ensure_project(db, project_id, owner_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Project not found.") from exc
     options = None
@@ -201,7 +230,7 @@ async def upload_dataset(
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail="Invalid CSV options: " + exc.errors()[0]["msg"]) from exc
     task_id = resolve_task_id(requested_task_id)
-    existing = JobService.owned(db, task_id, user.id)
+    existing = JobService.owned(db, task_id, owner_id)
     if existing:
         if existing.kind != "import":
             raise HTTPException(status_code=409, detail="X-Task-ID is already in use.")
@@ -232,11 +261,14 @@ async def upload_dataset(
         reservation = JobService.create(
             db,
             task_id=task_id,
-            owner_id=user.id,
+            owner_id=owner_id,
             dataset_id=None,
             kind="import",
         )
         reservation.stage = "uploading"
+        # FastAPI has already received the body. Bound only local staging,
+        # including validation, hashing and the final admission transaction.
+        reservation.lease_expires_at = database_now(db) + timedelta(seconds=settings.UPLOAD_STAGING_TIMEOUT_SECONDS)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -255,41 +287,58 @@ async def upload_dataset(
         dataset = await DatasetService.stage_upload(
             db,
             project_id,
-            user.id,
+            owner_id,
             file,
             capacity_task_id=task_id,
         )
         dataset.csv_options = options
         dataset_id = int(dataset.id)
         staged_path = Path(dataset.stored_path)
-        if not attach_reserved_import(db, task_id, user.id, dataset_id):
+        if not attach_reserved_import(db, task_id, owner_id, dataset_id):
             raise HTTPException(
                 status_code=409,
-                detail="The upload was cancelled before staging completed.",
+                detail="The upload was cancelled or expired before staging completed.",
             )
         OutboxService.enqueue(db, task_id=task_id, kind="import", args=[dataset_id])
-        db.commit()
     except JobCapacityExceeded as exc:
-        fail_reserved_import(db, task_id, user.id, str(exc))
+        fail_reserved_import(db, task_id, owner_id, str(exc))
         raise HTTPException(
             status_code=429,
             detail=str(exc),
             headers={"Retry-After": str(settings.UPLOAD_RATE_LIMIT_WINDOW_SECONDS)},
         ) from exc
     except (UploadSizeLimitError, DatasetExpansionLimitError, UserStorageQuotaError) as exc:
-        fail_reserved_import(db, task_id, user.id, str(exc))
+        fail_reserved_import(db, task_id, owner_id, str(exc))
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except StorageCapacityError as exc:
-        fail_reserved_import(db, task_id, user.id, str(exc))
+        fail_reserved_import(db, task_id, owner_id, str(exc))
         raise HTTPException(status_code=507, detail=str(exc)) from exc
     except ValueError as exc:
-        fail_reserved_import(db, task_id, user.id, str(exc))
+        fail_reserved_import(db, task_id, owner_id, str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        fail_reserved_import(db, task_id, user.id, str(exc))
+        fail_reserved_import(db, task_id, owner_id, str(exc))
         if staged_path:
             storage.delete(staged_path)
         raise
+
+    # Once commit starts a connection error cannot establish whether it applied.
+    # Keep the file on disk even if the independent recovery read also fails.
+    try:
+        db.commit()
+    except Exception as exc:
+        try:
+            db.rollback()
+            status = recover_import_commit(task_id, owner_id, dataset_id, staged_path)
+        except Exception:
+            logger.exception("Could not confirm upload admission for task %s.", task_id)
+            status = None
+        if status is None:
+            raise HTTPException(
+                status_code=503, detail="Upload could not be confirmed. Check the task before retrying.",
+            ) from exc
+        # The durable outbox owns delivery, even if the scheduler beat this read.
+        return {"dataset_id": dataset_id, "task_id": task_id, "status": status}
 
     dispatch_or_defer(db, task_id, import_dataset_task)
     return {"dataset_id": dataset_id, "task_id": task_id, "status": "PENDING"}

@@ -173,3 +173,27 @@ def test_filter_population_and_empty_measure_are_not_confused_with_measured_zero
     assert missing["values"] == [0]
     assert missing["source_row_count"] == missing["omitted_count"] == 1
     assert missing["valid_value_count"] == 0
+
+
+@pytest.mark.parametrize("kind", ["bar", "line", "pie"])
+def test_missing_category_cannot_collide_with_a_real_category(tmp_path, kind):
+    frame = pd.DataFrame({"x": ["Unknown", "nan", "(Missing)", None], "y": [10, 20, 30, 40]})
+    result = both_engines(tmp_path, frame, definition(kind))
+    assert dict(zip(result["labels"], result["values"], strict=True)) == {
+        "Unknown": 10, "nan": 20, "(Missing)": 30, "(Missing) (null)": 40,
+    }
+
+
+def test_pie_without_measure_keeps_null_and_named_categories_separate():
+    frame = pd.DataFrame({"x": ["None", "nan", "(Missing)", None]})
+    result = DashboardService._build_pandas_chart(frame, definition("pie", y_column=None))
+    assert len(set(result["labels"])) == 4
+    assert result["values"] == [1, 1, 1, 1]
+
+
+@pytest.mark.parametrize("kind", ["bar", "kpi"])
+@pytest.mark.parametrize("aggregation", ["min", "max", "sum"])
+def test_nullable_boolean_metrics_are_numeric_in_both_engines(tmp_path, kind, aggregation):
+    frame = pd.DataFrame({"x": ["a", "a", "b"], "y": [True, None, False]})
+    result = both_engines(tmp_path, frame, definition(kind, aggregation=aggregation))
+    assert all(type(value) is int for value in result["values"])

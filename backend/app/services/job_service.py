@@ -430,6 +430,38 @@ class JobService:
         return updated == 1
 
     @staticmethod
+    def fail_upload_reservation(
+        db: Session, task_id: str, owner_id: int, message: str, *, expired_at: datetime | None = None,
+    ) -> bool:
+        """Never fail an import already attached to a dataset or cancelled by its owner."""
+        now = database_now(db, expired_at)
+        reservation = db.query(JobRecord).filter_by(
+            task_id=task_id, owner_id=owner_id, kind="import", status="PENDING",
+            stage="uploading", dataset_id=None,
+        )
+        if expired_at is not None:
+            reservation = reservation.filter(JobService.upload_expired(now))
+        return reservation.update({
+            JobRecord.status: "FAILURE",
+            JobRecord.stage: "upload_expired" if expired_at is not None else "failed",
+            JobRecord.error_message: message[:2_000],
+            JobRecord.lease_expires_at: None,
+            JobRecord.finished_at: now,
+            JobRecord.updated_at: now,
+        }, synchronize_session=False) == 1
+
+    @staticmethod
+    def upload_expired(now: datetime):
+        # Older releases did not set a deadline for the staging phase.
+        return or_(
+            JobRecord.lease_expires_at <= now,
+            and_(
+                JobRecord.lease_expires_at.is_(None),
+                JobRecord.updated_at <= now - timedelta(seconds=settings.UPLOAD_STAGING_TIMEOUT_SECONDS),
+            ),
+        )
+
+    @staticmethod
     def fail(
         db: Session,
         task_id: str,

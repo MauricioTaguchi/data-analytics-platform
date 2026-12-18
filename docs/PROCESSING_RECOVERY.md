@@ -27,12 +27,35 @@ these row-lock guarantees. Redis rate limiting controls request volume. It is no
 part of dataset mutation correctness, and no Redlock is required.
 
 Each execution has an attempt token and different temporary and final paths.
+Transformations stream the source before and after engine execution, outside
+database transactions. Each read checks size and SHA-256 against the original
+manifest. The worker rechecks manifest availability and file identity under the
+publication locks. A mismatch fails the job without advancing the dataset or
+recording a successful transformation. For legacy files with no original digest,
+the two reads can only detect changes during execution.
 Publication requires a live PostgreSQL lease, the original dataset head/revision,
 and a publishable artifact reservation. Files are flushed before rename and the
 containing directory is flushed on POSIX. Files, database state, and broker
 messages do not participate in one atomic transaction.
 
 ## Delivery and recovery
+
+After FastAPI receives the multipart body, an upload reserves one job slot.
+`UPLOAD_STAGING_TIMEOUT_SECONDS` defaults to 900 seconds and covers local
+staging, validation and admission. Once the job acquires a dataset and outbox
+record, normal delivery rules take over. The scheduler releases expired
+`uploading` reservations with no dataset or outbox and records `FAILURE` at
+stage `upload_expired`. For older reservations without a deadline, the
+scheduler measures age from the last update. Retry expired uploads with a new
+`X-Task-ID`.
+
+If the upload commit acknowledgement is lost, the API checks the job, dataset
+binding and original file manifest in a fresh session. A committed upload keeps
+its file and outbox. A confirmed rollback queues the unattached file for
+collection. If the database remains unavailable, the API preserves the file
+and returns 503. Check the original `X-Task-ID` before retrying.
+Run `python -I -B probes/check_import_recovery.py` in `backend/` with the
+development dependencies to exercise these boundaries in memory.
 
 The independent `python -m app.scheduler` process connects directly to PostgreSQL.
 It reconciles abandoned attempts and acknowledged publications that were never
@@ -69,11 +92,11 @@ for files created before reservation support, including interrupted uploads.
 
 ## Upgrading an existing installation
 
-The current migration head is `20261013_0015`. The chain adds audit receipts
-(`0011`), snapshot manifests and PostgreSQL mutation guards (`0012`), persisted
-operation versions (`0013`), quality contracts/evidence (`0014`), and durable job
-correlation (`0015`). New snapshots are recorded from origin; legacy bytes are not
-assigned fabricated hashes. Retention defaults to disabled. Drain and stop old
+Run `python -m alembic heads` from `backend/` to identify the migration target
+for the checked-out release. This release reaches `20261202_0022` (CSV import
+options), following report input bindings, account recovery, preview caching
+and data lifecycle migrations. New snapshots record a digest at creation.
+Legacy bytes remain unverified. Retention defaults to disabled. Drain and stop old
 API/workers/schedulers for this upgrade even when an individual migration does
 not enforce a drain itself.
 

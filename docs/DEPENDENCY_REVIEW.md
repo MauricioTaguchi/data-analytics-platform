@@ -1,37 +1,25 @@
-# Dependency maintenance review — 10 November 2026
+# Dependency review, 17 December 2026
 
-This review separates compatible maintenance from runtime and data-format migrations. Open pull requests are not approval to change every major version at once. The current baseline remains Python 3.12, Node 22, PostgreSQL 16, Redis server 7, redis-py 5, React 18 and pandas 2.
+The 25 proposals below were open at review time. Check the [current queue](https://github.com/MauricioTaguchi/data-analytics-platform/pulls?q=is%3Apr+is%3Aopen+label%3Adependencies) before updating a branch. Several proposals were built against older pins. Recreate their changes on the current lockfiles and run the affected jobs again.
 
-## Integrated maintenance
+## Recheck the smallest updates first
 
-- #47: minor and patch GitHub Actions updates, retaining immutable action references.
-- #52: frontend minor and patch updates, with the matching pnpm lockfile.
-- #38: Nginx 1.29 frontend image.
-- Pin the recovery CI job to Ubuntu 24.04. Ubuntu latest moved to 26.04, where the existing `postgresql-client-16` installation failed before the recovery tests could run. Keep the client and Compose server on PostgreSQL 16.
-- Restore the complete MIT license text already declared by the repository.
+| Proposals | What to verify |
+| --- | --- |
+| #95, #94, #67 | Inspect the action pins and the two package groups separately. Install both backend requirement sets, check the Celery transport against the pinned Kombu and Redis client, then verify the frontend with a frozen lockfile. |
+| #71 | Serve the built assets through Nginx and check a deep link and the API proxy. |
+| #14, #66, #92 | Change one action at a time across all workflows. Retain immutable pins, job permissions and the existing Python and Node versions. |
 
-The combined maintenance branch must pass the complete CI and CodeQL checks before integration. These checks retain backend, frontend, live end-to-end, process-recovery and backup/restore coverage.
+## Preserve the contracts covered by tests
 
-## Deferred updates and acceptance criteria
+- **Credentials** (#89). Check existing password hashes, new logins and the UTF-8 byte limit with the pinned passlib version before adopting bcrypt 5.
+- **Tabular data** (#88, #87, #86, #85). Change one engine at a time. Run the CSV probes and sales replay, compare stored types, nulls and totals after undo, then run the engine parity benchmarks on the same inputs.
+- **PDFs** (#84). Render a report with accents, dates and multi-page tables. Inspect page breaks as well as extracted text.
+- **Python tools** (#91, #22, #90). Test the coverage plugin with the new pytest runner across unit, process and recovery jobs. Recheck mypy independently against the same set of modules.
+- **Frontend** (#63, #62, #21, #15). Keep React, its renderer and its type declarations aligned. Test the compiler, linter and build plugin separately. Exercise CSV options, chart filters and the export flow in a browser.
 
-These proposals remain open. None was closed merely because of age or assumed to be already integrated.
+## Changes that need a migration plan
 
-| Pull request | Reason for deferral | Acceptance criteria |
-| --- | --- | --- |
-| #55 — Python dependency group | Kombu 5.7 requires redis-py >=6.4, but the application deliberately pins redis-py 5.2.1. Existing CI fails dependency resolution. | Split compatible updates from the transport migration, or update Celery, Kombu and redis-py together; install the complete dependency set and pass worker recovery, idempotency, API and backup tests. |
-| #23, #48 — PostgreSQL 18 | Server and recovery-client changes must move together; the current application and CI use PostgreSQL 16. | Document and test the existing-volume upgrade, backup/restore path and rollback procedure; align all runtime and test images. |
-| #24 — Redis server 8 | The proposed Compose change is not exercised by the Redis 7 CI services. | Test the intended Redis server version with AOF persistence, queues, reconnects, cache/rate limits and recovery. |
-| #26 — redis-py 8 | Current Kombu pin documents the Redis 5 transport boundary. The existing PR also fails mypy on a now-redundant cast in cache.py. | Resolve typing against the chosen client and run Celery/Kombu process recovery and cache/rate-limit tests with the complete supported transport set. |
-| #19 — bcrypt 5 | Existing authentication tests fail with passlib 1.7.4 and the new password-length behavior. | Define compatible hashing/verification behavior and pass registration, login, password-boundary and existing-hash regression tests. |
-| #21 — TypeScript 7 | Existing frontend CI fails with an Intrinsic-related TypeError in the toolchain. | Align TypeScript, lint and build dependencies, regenerate the lockfile, and pass typecheck, lint, unit and end-to-end tests. |
-| #29 — React 19 | React and React types move to 19 while the proposed React DOM types remain on 18; the branch is stale. | Align React, React DOM and both type packages, then validate current UI and live workflows. |
-| #28 — pandas 3 | This major upgrade can affect types, null handling, transformations and stored snapshots; its branch predates current safeguards. | Validate CSV/Excel/Parquet imports, transformation contracts, output types, previews and undo against the current test suite. |
-| #17 — ReportLab 5 | Major change to generated reports on an outdated branch. | Rebase, validate report generation and inspect rendered PDF output. |
-| #51 — Python 3.15 | The proposed image changes the runtime while the existing CI continues to test Python 3.12. | Install native dependencies and execute all backend and recovery tests on the proposed runtime before changing the image. |
-| #11 — Node 26 | The package engine range permits this version, but existing CI tests Node 22. | Validate the container, frozen lockfile, build, lint and browser tests on the intended runtime. |
-| #15 — Vite React plugin 5 | Major plugin upgrade with an outdated lockfile. | Rebase onto the current frontend, regenerate the lockfile and run build, unit and browser tests. |
-| #25 — mypy 2 | Major type-checker upgrade on an outdated branch. | Apply to the current source and resolve typing changes without disabling existing checks. |
-| #16, #22 — pytest 9 and pytest-cov 7 | Test runner and coverage plugins should be reviewed as one compatible set. | Validate unit tests, subprocess/process integration, recovery and coverage reporting on current code. |
-| #14, #18, #20 — Actions major updates | Their older workflow patches conflict with newer jobs and action occurrences. | Reapply all occurrences to current CI, CodeQL and release workflows; preserve permissions and validate each workflow. |
-
-No runtime major-version upgrade is implied by the maintenance changes above. Revisit each deferred item through a tested, scoped change.
+- **PostgreSQL** (#70, #72). The recovery client and database server use version 16. Before moving to 19, restore a disposable backup, compare row counts, test the volume upgrade and rehearse rollback. Updating an image alone cannot convert the old data directory.
+- **Redis server** (#24). The application already uses redis-py 8. The server runs version 7 in CI. Check queue reconnects, persistence, rate limiting and worker recovery on the proposed server before moving Compose.
+- **Python and Node images** (#96, #93). Test native wheels, worker startup and recovery on Python 3.15. For the web image, select a supported LTS runtime and align CI with the container before switching from Node 22.

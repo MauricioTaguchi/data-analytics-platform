@@ -80,7 +80,7 @@ def test_untrusted_request_ids_are_normalized_and_context_is_reset(client):
 def test_heartbeat_failure_does_not_block_execution(monkeypatch):
     def unavailable(*_args, **_kwargs):
         raise ConnectionError("Unavailable telemetry store")
-    monkeypatch.setattr(telemetry.telemetry_redis, "setex", unavailable)
+    monkeypatch.setattr(telemetry.telemetry_redis, "set", unavailable)
     monkeypatch.setattr(telemetry.telemetry_redis, "scan", unavailable)
     telemetry.publish_heartbeat("worker")
     assert telemetry.process_heartbeats() == ([], False)

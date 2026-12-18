@@ -13,8 +13,10 @@ class CsvImportOptions(BaseModel):
     delimiter: Literal[",", ";", "\t"] = ","
     decimal: Literal[".", ","] = "."
     text_columns: list[str] = Field(default_factory=list)
+    # Only sent when a user explicitly deselects a suggested text column.
+    infer_columns: list[str] = Field(default_factory=list, exclude_if=lambda names: not names)
 
-    @field_validator("text_columns")
+    @field_validator("text_columns", "infer_columns")
     @classmethod
     def validate_text_columns(cls, names: list[str]) -> list[str]:
         if len(names) > settings.MAX_DATASET_COLUMNS:
@@ -24,6 +26,12 @@ class CsvImportOptions(BaseModel):
         if len(names) != len(set(names)):
             raise ValueError("Each text column may only be selected once.")
         return sorted(names)
+
+    @model_validator(mode="after")
+    def validate_disjoint_columns(self):
+        if set(self.text_columns).intersection(self.infer_columns):
+            raise ValueError("A CSV column cannot have both text and inference selected.")
+        return self
 
 
 class DatasetResponse(BaseModel):

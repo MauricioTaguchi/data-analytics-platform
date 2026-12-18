@@ -50,10 +50,10 @@ def publish_heartbeat(role: str, *, identity: str | None = None, details: dict |
     identity = identity or f"{socket.gethostname()}:{os.getpid()}"
     payload = {"role": role, "updated_at": time.time(), "details": details or {}}
     try:
-        telemetry_redis.setex(
+        telemetry_redis.set(
             f"dataflow:heartbeat:{role}:{identity}",
-            settings.OPERATIONS_HEARTBEAT_TTL_SECONDS,
             json.dumps(payload, allow_nan=False),
+            ex=settings.OPERATIONS_HEARTBEAT_TTL_SECONDS,
         )
     except Exception:
         # Freshness and Redis availability are reported independently by the

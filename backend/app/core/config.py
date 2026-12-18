@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     MAX_DATASET_COLUMNS: int = Field(default=1_000, ge=1, le=10_000)
     MAX_DATASET_COLUMN_NAME_CHARS: int = Field(default=256, ge=16, le=4_096)
     UPLOAD_CHUNK_SIZE_MB: int = 1
+    UPLOAD_STAGING_TIMEOUT_SECONDS: int = Field(default=900, ge=1)
     USER_STORAGE_QUOTA_MB: int = Field(default=500, ge=1)
     MAX_ACTIVE_JOBS_PER_USER: int = Field(default=5, ge=1, le=100)
     UPLOAD_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=10, ge=1)

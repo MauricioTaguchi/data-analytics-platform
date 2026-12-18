@@ -332,3 +332,14 @@ describe("DashboardWorkspace", () => {
     expect(renderToStaticMarkup(<ChartVisual data={{ labels: ["A"], values: [-1], rows: [] }} type="pie" />)).not.toContain("<details");
   });
 });
+
+describe("missing dimension values", () => {
+  it("keeps missing values separate from Unknown and from the generated label", () => {
+    const data = buildLocalChartData([
+      { channel: "Unknown", total: 10 }, { channel: null, total: 20 },
+      { channel: "Online", total: 25 }, { channel: "(Missing)", total: 5 },
+    ], "channel", "total", "sum");
+    expect(data.labels).toEqual(["Unknown", "(Missing) (null)", "Online", "(Missing)"]);
+    expect(data.values).toEqual([10, 20, 25, 5]);
+  });
+});

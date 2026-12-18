@@ -42,6 +42,24 @@ class SnapshotService:
         return query.first()
 
     @staticmethod
+    def input_identity(db: Session, dataset_id: int, path: str | Path, *, lock: bool = False) -> tuple[str, str, int] | None:
+        """Capture immutable values without carrying a mapped row across commits."""
+        manifest = SnapshotService.manifest(db, dataset_id, path, lock=lock)
+        if manifest is None:
+            return None
+        if manifest.availability != "AVAILABLE":
+            raise ValueError("The input snapshot has expired.")
+        return str(manifest.id), str(manifest.sha256), int(manifest.size_bytes)
+
+    @staticmethod
+    def verify_input(path: str | Path, expected: tuple[str, str, int] | None) -> VerifiedFile:
+        """Stream outside row locks. Legacy files have no origin digest to compare."""
+        source = SnapshotService.digest(path)
+        if expected and (source.sha256, source.size_bytes) != expected[1:]:
+            raise ValueError("The transformation input failed integrity verification.")
+        return source
+
+    @staticmethod
     def verify(db: Session, dataset_id: int, path: str | Path) -> tuple[VerifiedFile, str | None]:
         manifest = SnapshotService.manifest(db, dataset_id, path)
         if manifest is not None and manifest.availability != "AVAILABLE":

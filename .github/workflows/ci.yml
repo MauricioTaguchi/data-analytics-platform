@@ -82,10 +82,17 @@ jobs:
       - name: Validate Alembic migrations
         run: python -m alembic upgrade head && python -m alembic check
       - name: Lint Python
-        run: python -m ruff check app tests integration
+        run: python -m ruff check app tests integration probes
       - name: Type-check critical Python boundaries
         run: python -m mypy app/core app/services/storage_service.py app/schemas
+      - name: Check database isolation, CSV parsing and upload recovery
+        run: |
+          python -I -B probes/check_test_isolation.py
+          python -I -B probes/check_csv.py
+          python -I -B probes/check_import_recovery.py
       - name: Run backend tests with coverage
+        env:
+          DATAFLOW_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: python -m pytest --cov=app --cov-report=term-missing --cov-fail-under=70
       - name: Audit Python dependencies
         run: python -m pip_audit -r requirements.txt

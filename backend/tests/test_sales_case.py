@@ -48,3 +48,27 @@ def test_sales_case_rejects_changed_orders_even_when_channel_totals_still_match(
     changed.write_text(csv)
     with pytest.raises(ValueError, match="documented orders"):
         reproduce_case(changed)
+
+
+@pytest.mark.parametrize(("token", "replacement"), [
+    ("2024-01-02,Carla Lima", "2024-02-30,Carla Lima"),
+    ("Carla Lima", " "),
+    ("Carla Lima", "A different customer"),
+    ("Online,MG", "Online,SP"),
+    ("Computers,699", "Furniture,699"),
+    ("899.90", "899.90000001"),
+    ("state\n", "other_column\n"),
+])
+def test_sales_replay_rejects_changed_source_fields(tmp_path, token, replacement):
+    source = tmp_path / "changed.csv"
+    source.write_text(SOURCE.read_text().replace(token, replacement), encoding="utf-8")
+    with pytest.raises(ValueError, match="documented"):
+        reproduce_case(source)
+
+
+def test_sales_replay_does_not_discard_an_extra_field_as_an_index(tmp_path):
+    source = tmp_path / "extra.csv"
+    header, *rows = SOURCE.read_text().splitlines()
+    source.write_text("\n".join([header, *(f"{i},{row}" for i, row in enumerate(rows))]), encoding="utf-8")
+    with pytest.raises(ValueError, match="more fields"):
+        reproduce_case(source)

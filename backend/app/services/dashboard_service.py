@@ -14,7 +14,8 @@ from app.services.dataset_service import DatasetService
 from app.services.chart_cache import chart_cache
 from app.services.chart_filters import apply_filters, column_kind
 from app.services.chart_query import (
-    bounded_result, json_value, metric_result, pie_result, query_gate, query_parquet, required_columns, validate_chart,
+    bounded_result, category_labels, json_value, metric_result, pie_result, query_gate, query_parquet, required_columns,
+    validate_chart,
 )
 
 class DashboardService:
@@ -158,6 +159,9 @@ class DashboardService:
 
         column = chart.y_column or (chart.x_column if chart.chart_type == "kpi" else None)
         aggregation = chart.aggregation or ("count" if chart.chart_type == "kpi" else "sum")
+        if column and column_kind(df[column]) == "boolean" and aggregation != "count":
+            # Match DuckDB's 0/1 metric, including a nullable boolean CSV.
+            df = df.assign(**{column: df[column].astype("Int64")})
         if column and aggregation != "count" and chart.chart_type != "pie":
             values = df[column]
             finite = values.map(lambda value: pd.notna(value) and math.isfinite(float(value)))
@@ -208,9 +212,9 @@ class DashboardService:
                 )
                 grouped = cls._drop_nan_aggregates(grouped)
             else:
-                grouped = df[chart.x_column].astype(str).value_counts()
+                grouped = df[chart.x_column].value_counts(dropna=False)
             return metric_result(pie_result(
-                [str(value) for value in grouped.index.tolist()],
+                category_labels(grouped.index),
                 [value.item() if hasattr(value, "item") else value for value in grouped.values],
             ), chart, len(df), valid_count)
 
@@ -224,6 +228,6 @@ class DashboardService:
         grouped = cls._drop_nan_aggregates(grouped)
         total = len(grouped)
         grouped = grouped.head(100)
-        labels = [str(v) for v in grouped.index.tolist()]
+        labels = category_labels(grouped.index)
         values = [v.item() if hasattr(v, "item") else v for v in grouped.tolist()]
         return metric_result(bounded_result(labels, values, total_count=total), chart, len(df), valid_count)

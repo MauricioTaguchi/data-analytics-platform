@@ -6,6 +6,7 @@ from io import BufferedRandom, TextIOWrapper
 import math
 from numbers import Real
 from pathlib import Path
+import re
 from typing import Any, Callable, Protocol
 from threading import Lock
 from dataclasses import replace
@@ -132,6 +133,20 @@ class _CapacityGuardedWriter(BufferedRandom):
 
 def _csv_text(value: str) -> str | None:
     return value if value else None
+
+
+_PADDED_CODE = re.compile(r"[+-]?0[0-9]+")
+_CSV_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _unsafe_csv_number(value: str, decimal: str) -> bool:
+    # A missing cell can force Pandas to use floats even for integral IDs.
+    # Compare the magnitude before allowing that conversion, including exports
+    # with a trailing decimal zero or scientific notation.
+    if len(value) < 16 and "e" not in value.lower():
+        return False
+    normalized = value.replace(decimal, ".")
+    return bool(_CSV_NUMBER.fullmatch(normalized)) and abs(float(normalized)) >= 2**53
 
 
 class DatasetService:
@@ -320,7 +335,7 @@ class DatasetService:
         return project
 
     @staticmethod
-    def ensure_ready(dataset: ReadySnapshot) -> None:
+    def ensure_ready(dataset: ReadySnapshot | Dataset) -> None:
         if dataset.status not in {"ready", "profiled"}:
             raise ValueError(f"Dataset is not ready. Current status: {dataset.status}.")
 
@@ -339,23 +354,23 @@ class DatasetService:
         suffix = path.suffix.lower()
         row_limit = settings.MAX_DATASET_ROWS
         if suffix == ".csv":
-            # Validate the header before allocating rows. nrows bounds parsing
-            # while retaining Pandas' whole-column type inference; concatenating
-            # independently inferred chunks can silently change mixed columns.
-            options: dict[str, Any] = {}
-            if csv_options:
-                options = {"sep": csv_options["delimiter"], "decimal": csv_options["decimal"]}
+            # Infer each column once. Chunk-local inference can give identical
+            # IDs different Python types and hide duplicates across blocks.
+            dialect = csv_options or {"delimiter": ",", "decimal": ".", "text_columns": []}
+            options: dict[str, Any] = {"sep": dialect["delimiter"], "decimal": dialect["decimal"], "low_memory": False}
             header = pd.read_csv(path, nrows=0, **options)
             DatasetService.validate_dataframe_structure(header)
-            if csv_options:
-                names = csv_options["text_columns"]
-                if unknown := set(names) - set(header.columns):
-                    raise ValueError(f"Selected text columns are missing from the CSV: {', '.join(sorted(unknown))}.")
-                # A dtype alone still interprets identifiers such as "NA" as
-                # missing. Only an empty cell is missing in a chosen text column.
-                options["converters"] = {name: _csv_text for name in names}
+            names, leading_blanks = DatasetService.validate_csv_layout(path, dialect)
+            if unknown := (names | set(dialect.get("infer_columns", []))) - set(header.columns):
+                raise ValueError(f"Selected text columns are missing from the CSV: {', '.join(sorted(unknown))}.")
+            # A dtype alone still interprets identifiers such as "NA" as missing.
+            options["converters"] = {name: _csv_text for name in names}
+            # A blank record represents a null cell in a one-column preview export.
+            if len(header.columns) == 1:
+                options["skip_blank_lines"] = False
+                options["skiprows"] = leading_blanks
             dataframe = pd.read_csv(path, nrows=row_limit + 1, **options)
-            if csv_options and len(dataframe) and not isinstance(dataframe.index, pd.RangeIndex):
+            if len(dataframe) and not isinstance(dataframe.index, pd.RangeIndex):
                 raise ValueError("A CSV record has more fields than its header. Check the delimiter and quoting.")
         elif suffix in {".xlsx", ".xls"}:
             if suffix == ".xlsx":
@@ -535,8 +550,8 @@ class DatasetService:
         return cls.read_dataframe(snapshot.path, snapshot.csv_options)
 
     @staticmethod
-    def validate_csv_layout(path: Path, options: dict) -> None:
-        """Validate the entire confirmed CSV once before publishing the import.
+    def validate_csv_layout(path: Path, options: dict) -> tuple[set[str], int]:
+        """Validate record widths and find columns requiring lossless text.
 
         Pandas can pad short records or consume extra fields as an implicit index.
         Both change the meaning of a record without necessarily raising an error.
@@ -545,14 +560,32 @@ class DatasetService:
         try:
             with path.open(encoding="utf-8-sig", newline="") as source:
                 records = csv.reader(source, delimiter=options["delimiter"], strict=True)
-                header = next((row for row in records if row), [])
+                leading_blanks = 0
+                header = next(records, None)
+                while header == []:
+                    leading_blanks += 1
+                    header = next(records, None)
                 if not header or any(not name.strip() for name in header) or len(header) != len(set(header)):
                     raise ValueError("CSV column names must be nonempty and unique.")
-                for number, row in enumerate((row for row in records if row), start=1):
+                text = set(options.get("text_columns", []))
+                allow_padding_loss = set(options.get("infer_columns", []))
+                decimal = options.get("decimal", ".")
+                data = (row or [""] for row in records if row or len(header) == 1)
+                for number, row in enumerate(data, start=1):
                     if number > settings.MAX_DATASET_ROWS:
                         raise DatasetExpansionLimitError(f"Datasets are limited to {settings.MAX_DATASET_ROWS:,} rows.")
-                    if len(row) != len(header):
+                    if len(row) > len(header):
+                        raise ValueError(f"CSV record {number + 1} has more fields than its header. Check the delimiter and quoting.")
+                    if len(row) < len(header):
                         raise ValueError(f"Expected {len(header)} fields in CSV record {number + 1}, found {len(row)}.")
+                    for column, cell in zip(header, row, strict=True):
+                        if column in text:
+                            continue
+                        value = cell.strip()
+                        if (_unsafe_csv_number(value, decimal)
+                                or (column not in allow_padding_loss and _PADDED_CODE.fullmatch(value))):
+                            text.add(column)
+                return text, leading_blanks
         except csv.Error as exc:
             raise ValueError(f"Invalid CSV format: {exc}. Check the delimiter and quoting.") from exc
 
@@ -564,9 +597,6 @@ class DatasetService:
         path = Path(dataset.stored_path)
         identity = cls._verify_preview_source(path, expected_sha256, expected_size_bytes)
         try:
-            csv_options = getattr(dataset, "csv_options", None)
-            if path.suffix.lower() == ".csv" and csv_options is not None:
-                cls.validate_csv_layout(path, csv_options)
             dataframe = cls.read_snapshot(dataset)
         except Exception as exc:
             raise ValueError(f"Could not read the file: {exc}") from exc
@@ -1045,6 +1075,7 @@ class DatasetService:
             )
             reservation_id = reservation.id
             input_snapshot = SnapshotRef.from_dataset(dataset)
+            expected_input = SnapshotService.input_identity(db, dataset_id, input_snapshot.path)
             db.commit()
             input_path = Path(input_path_value)
             input_size = input_path.stat().st_size
@@ -1055,6 +1086,9 @@ class DatasetService:
                                   - cls.tracked_storage_usage_bytes(db, owner_id))
             db.commit()
             adapter = select_engine(engine_name, pandas=PandasEngineAdapter())
+            # Check both sides of every engine invocation, without keeping
+            # a transaction open while streaming the source bytes.
+            verified_input = SnapshotService.verify_input(input_path, expected_input)
             artifact = adapter.materialize(
                 input_snapshot, TransformationPlan(operation, parameters, operation_version), temporary_path,
                 ResourcePolicy(
@@ -1071,6 +1105,8 @@ class DatasetService:
                 checkpoint,
             )
             cls._ensure_transformation_output_size(artifact.size_bytes)
+            if SnapshotService.verify_input(input_path, expected_input) != verified_input:
+                raise ValueError("The input snapshot changed during transformation.")
             # Consistent order: account -> job -> dataset -> artifact. No parse,
             # engine execution or broker I/O runs while these locks are held.
             JobService.lock_owner(db, owner_id)
@@ -1087,6 +1123,9 @@ class DatasetService:
                 raise ValueError("Dataset changed while the transformation output was being built.")
             cls.ensure_storage_quota(db, owner_id, artifact.size_bytes)
             storage.ensure_capacity()
+            if SnapshotService.input_identity(db, dataset_id, input_path, lock=True) != expected_input:
+                raise ValueError("The input snapshot manifest changed during transformation.")
+            verified_input.assert_unchanged(input_path)
             # This row lock arbitrates publication versus garbage collection.
             # LIVE, the new dataset head and SUCCESS commit together in the caller.
             ArtifactService.publish(db, reservation_id, attempt_token=attempt_token)

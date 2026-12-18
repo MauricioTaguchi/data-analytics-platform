@@ -97,11 +97,12 @@ python -m unittest discover -s docs/sample-data -p test_verify_ibge_evidence.py
 python docs/sample-data/verify_ibge_evidence.py
 ```
 
-For the sales replay, use a fresh virtual environment in a clean checkout. The test suite recreates tables, so use only a disposable test database.
+For the sales replay, use Python 3.12 in a clean virtual environment. By default, each test session gets a temporary SQLite database. The tests recreate their tables before every case and ignore the application's `DATABASE_URL`. Leave `DATAFLOW_TEST_DATABASE_URL` unset for local runs. CI uses it to select a disposable PostgreSQL database named `analytics_test` on loopback. Never point it at data you need to keep.
 
 ```sh
 cd backend
 python -m pip install -r requirements-dev.txt -r requirements-engines.txt
+python -I -B probes/check_test_isolation.py
 python -m app.operations.sales_case
 python -m pytest tests/test_sales_case.py tests/test_chart_integrity.py -q
 ```

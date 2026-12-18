@@ -44,7 +44,7 @@ python -m app.operations.sales_case
 python -m pytest tests/test_sales_case.py tests/test_chart_integrity.py -q
 ```
 
-The replay compares Pandas and DuckDB on the original and cleaned rows. It checks the order numbers, the missing keyboard price and the two separate monitor purchases, then prints the totals and a SHA-256 digest of the input.
+The replay uses the same CSV reader as the application. It checks the column names and record widths, then compares Pandas and DuckDB on the original and cleaned rows. It checks every documented order against the synthetic purchase details, including the customer, date, category and state. It also verifies that the missing keyboard price remains missing and the two monitor purchases remain separate. The output includes the totals and a SHA-256 digest of the input.
 
 One [regression test](../backend/tests/test_sales_case.py) changes the monitor prices from BRL 699 each to BRL 698 and BRL 700. The two totals still agree, but the file no longer illustrates two purchases at the same price. The replay rejects that change.
 

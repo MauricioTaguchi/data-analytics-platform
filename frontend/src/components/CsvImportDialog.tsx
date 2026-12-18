@@ -40,6 +40,9 @@ export function CsvImportDialog({ file, onClose, onConfirm }: Props) {
   function toggleText(column: string) {
     setOptions((current) => ({
       ...current,
+      infer_columns: current.text_columns.includes(column)
+        ? [...(current.infer_columns ?? []), column]
+        : current.infer_columns?.filter((item) => item !== column),
       text_columns: current.text_columns.includes(column)
         ? current.text_columns.filter((item) => item !== column)
         : [...current.text_columns, column],
@@ -55,7 +58,7 @@ export function CsvImportDialog({ file, onClose, onConfirm }: Props) {
       <form onSubmit={(event) => { event.preventDefault(); if (preview && !preview.error) onConfirm(options); }}>
         <div className="csv-settings">
           <label>Column separator
-            <select data-dialog-initial-focus="true" value={options.delimiter} onChange={(event) => setOptions({ ...options, delimiter: event.target.value as CsvImportOptions["delimiter"], text_columns: [] })}>
+            <select data-dialog-initial-focus="true" value={options.delimiter} onChange={(event) => setOptions({ ...options, delimiter: event.target.value as CsvImportOptions["delimiter"], text_columns: [], infer_columns: [] })}>
               <option value=",">Comma (,)</option><option value=";">Semicolon (;)</option><option value={"\t"}>Tab</option>
             </select>
           </label>
@@ -68,7 +71,7 @@ export function CsvImportDialog({ file, onClose, onConfirm }: Props) {
         {preview && !preview.error ? <>
           <fieldset className="csv-text-columns">
             <legend>Keep columns as text</legend>
-            <p>Preserve codes such as 0012 and literal text such as NA.</p>
+            <p>Preserve codes such as 0012 and literal text such as NA. Numbers outside the safe integer range always stay as text.</p>
             <div>{preview.columns.map((column) => <label key={column}>
               <input type="checkbox" checked={options.text_columns.includes(column)} onChange={() => toggleText(column)} />{column}
             </label>)}</div>

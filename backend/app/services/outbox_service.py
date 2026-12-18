@@ -242,6 +242,11 @@ class OutboxService:
                     TaskOutbox.status == "PUBLISHED",
                     TaskOutbox.published_at <= delivery_cutoff,
                 ),
+                and_(
+                    JobRecord.kind == "import", JobRecord.status == "PENDING",
+                    JobRecord.stage == "uploading", JobRecord.dataset_id.is_(None),
+                    TaskOutbox.id.is_(None), JobService.upload_expired(current_time),
+                ),
                 and_(JobRecord.status == "PENDING", JobRecord.attempt_count >= JobRecord.max_attempts),
             ))
             .order_by(JobRecord.updated_at, JobRecord.task_id)
@@ -270,6 +275,16 @@ class OutboxService:
                 .first()
             )
             exhausted = job.attempt_count >= job.max_attempts
+            if job.stage == "uploading" and event is None:
+                # There are no execution attempts to retry until a file has
+                # been attached. Repeat the predicate under the job lock.
+                task_id = str(job.task_id)
+                if JobService.fail_upload_reservation(
+                    db, task_id, int(job.owner_id), "Upload staging expired before admission.",
+                    expired_at=check_time,
+                ):
+                    outcome["failed"].append(task_id)
+                continue
             if job.status == "PENDING" and not exhausted:
                 published_at = _normalized(event.published_at) if event else None
                 if (
