@@ -1,4 +1,4 @@
-import type { DataRow } from "./data-utils";
+import { cellText, type DataRow } from "./data-utils";
 
 export type JsonSchema = { type?: string; title?: string; description?: string; enum?: string[]; anyOf?: JsonSchema[]; properties?: Record<string, JsonSchema>; additionalProperties?: boolean | JsonSchema; items?: JsonSchema; required?: string[] };
 export type OperationDefinition = { operation: string; semantic_version: string; parameters_schema: JsonSchema; engines: Record<string, string[]>; invariants: Record<string, boolean> };
@@ -108,7 +108,8 @@ export function applyLocalParameters(rows: DataRow[], operation: string, paramet
     if (operation !== "cast_types") throw new Error("This operation requires the live API.");
     if (value === null) return [key, null];
     const target = mapping[key];
-    if (target === "string") return [key, String(value)];
+    if (target === "string") return [key, cellText(value)];
+    if (typeof value === "object") throw new Error(`Column ${key} contains nested data. Convert it to text first.`);
     if (target === "bool") {
       if (![true, false, "true", "false", 1, 0, "1", "0"].includes(value)) throw new Error(`Column ${key} contains a value that cannot be converted to boolean.`);
       return [key, [true, "true", 1, "1"].includes(value)];

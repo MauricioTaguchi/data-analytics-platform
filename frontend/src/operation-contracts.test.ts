@@ -55,6 +55,13 @@ describe("versioned operation forms", () => {
     expect(buildOperationParameters(remote, { ...draft(), json: '{"expression":"a + b","count":2}' }, [])).toEqual({ expression: "a + b", count: 2 });
     expect(() => buildOperationParameters(remote, { ...draft(), json: "[]" }, [])).toThrow("JSON object");
   });
+  it("does not silently coerce a list to a scalar", () => {
+    const records = [{ scores: [5] }];
+    const cast = (type: string) => applyLocalParameters(records, "cast_types", { mapping: { scores: type } });
+    expect(cast("string")).toEqual([{ scores: "[5]" }]);
+    expect(() => cast("int64")).toThrow("nested data");
+    expect(() => cast("bool")).toThrow("nested data");
+  });
   it("preserves nulls and rejects unsafe local casts", () => {
     expect(applyLocalParameters([{ value: "false" }, { value: null }], "cast_types", { mapping: { value: "bool" } })).toEqual([{ value: false }, { value: null }]);
     expect(() => applyLocalParameters([{ value: "no" }], "cast_types", { mapping: { value: "float64" } })).toThrow("safely");

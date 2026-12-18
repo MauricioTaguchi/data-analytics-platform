@@ -16,6 +16,15 @@ describe("quality rule contracts", () => {
     expect(() => buildQualityRules([{ ...newQualityRule("range", "total"), kind: "range", min: "3", max: "1" }])).toThrow("cannot exceed");
     expect(() => buildQualityRules([{ ...newQualityRule("range", "total"), kind: "range", max: "Infinity" }])).toThrow("finite");
   });
+  it.each(["min", "max"] as const)("rejects unsafe %s bounds before saving a quality contract", (field) => {
+    const rule = { ...newQualityRule("range", "order"), kind: "range" as const };
+    for (const value of ["9007199254740993", "-9007199254740993", "9.007199254740993e15"]) {
+      expect(() => buildQualityRules([{ ...rule, [field]: value }])).toThrow("cannot be represented safely");
+    }
+    for (const value of [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, 0.001]) {
+      expect(buildQualityRules([{ ...rule, [field]: String(value) }])[0][field]).toEqual(value);
+    }
+  });
   it("round trips stored schema expectations without inventing inferred types", () => {
     const rule = { id: "schema", kind: "schema" as const, expected_schema: { id: "Int64", flag: "boolean" }, allow_extra_columns: true };
     expect(buildQualityRules([qualityRuleDraft(rule)])).toEqual([rule]);

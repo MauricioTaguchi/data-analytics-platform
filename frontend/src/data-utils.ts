@@ -1,4 +1,11 @@
-export type DataRow = Record<string, string | number | boolean | null>;
+type DataCell = string | number | boolean | null | DataCell[] | { [key: string]: DataCell };
+export type DataRow = Record<string, DataCell>;
+
+// The preview API preserves nested JSON and Parquet cells.
+export function cellText(value: DataCell) {
+  return value !== null && typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
 export type DataOperation = "drop_duplicates" | "fill_nulls" | "rename_columns" | "cast_types" | "drop_columns";
 
 export type OperationOptions = { column?: string; value?: string };
@@ -58,7 +65,7 @@ export function exportCsvText(rows: DataRow[], columns: string[]): string {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const encode = (value: DataRow[string] | undefined): string => {
     if (value === null || value === undefined) return "";
-    if (typeof value === "string") return quote(value);
+    if (typeof value === "string" || typeof value === "object") return quote(cellText(value));
     if (typeof value === "number" && !Number.isFinite(value)) {
       throw new Error("CSV export requires finite numbers. Correct invalid numeric values first.");
     }

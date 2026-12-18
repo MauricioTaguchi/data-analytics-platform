@@ -41,6 +41,17 @@ describe("loaded data preview", () => {
     expect(markup).not.toContain("100,001");
   });
 
+  it("renders nested records and lists as escaped JSON without flattening values", () => {
+    const rows = [{ profile: { code: "001", order: "<item>" }, flags: [true, false, null, { id: 7 }] }];
+    const columns = Object.keys(rows[0]);
+    const markup = renderToStaticMarkup(<DataPreview rows={rows} columns={columns} visibleColumns={columns} search="" onSearch={() => undefined} />);
+    expect(inferPreviewType(rows, "profile")).toBe("object");
+    expect(inferPreviewType(rows, "flags")).toBe("array");
+    expect(markup).toContain("&quot;code&quot;:&quot;001&quot;");
+    expect(markup).toContain("&lt;item&gt;");
+    expect(markup).toContain("[true,false,null,{&quot;id&quot;:7}]");
+  });
+
   it("shows a recoverable empty state when no columns match", () => {
     const markup = renderToStaticMarkup(<DataPreview rows={rows} columns={["item"]} visibleColumns={[]} search="absent" onSearch={() => undefined} />);
     expect(markup).toContain("No matching columns");

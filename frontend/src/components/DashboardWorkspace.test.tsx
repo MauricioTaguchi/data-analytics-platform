@@ -278,6 +278,15 @@ describe("DashboardWorkspace", () => {
     expect(renderToStaticMarkup(<ChartVisual data={tableData} type="table" />)).toContain("Showing the first 20 of 150 rows");
   });
 
+  it("keeps nested cells readable in tables without treating lists as numbers", () => {
+    const nested = [{ meta: { code: "001" }, scores: [5] }];
+    const data = buildLocalChartData(nested, "meta", "scores", "sum", "table");
+    const markup = renderToStaticMarkup(<ChartVisual data={data} type="table" />);
+    expect(markup).toContain("{&quot;code&quot;:&quot;001&quot;}");
+    expect(markup).toContain("<td>[5]</td>");
+    expect(buildLocalChartData(nested, "meta", "scores", "mean").values).toEqual([null]);
+  });
+
   it("bounds local scatter and table previews with explicit total counts", () => {
     const data = Array.from({ length: 105 }, (_, index) => ({ x: index, y: index * 2 }));
     const scatter = buildLocalChartData(data, "x", "y", "sum", "scatter");
