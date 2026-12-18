@@ -45,6 +45,8 @@ Reopening a project or undoing a transformation reads the original bytes with th
 
 Keep identifiers as text at the source. An Excel cell containing the text `0012` stays distinct from `12`; a numeric cell formatted to look like `0012` contains only the number 12. JSON strings retain their original spelling, including date-like strings. Integer columns with missing values keep their integer type in JSON and Parquet. For browser previews, integers outside the JavaScript safe range are displayed as text. The complete Parquet export retains their integer values.
 
+Use an integer literal or quoted text for a long JSON identifier. The importer rejects decimals and exponents at or beyond the safe integer limit. Nested JSON objects at the same position must use the same field names. Parquet would otherwise turn a missing field into an explicit null and make distinct inputs compare equal. Nullable integers inside objects and arrays retain their exact values when an exported file is read again.
+
 For example, two orders with text codes `0012` and `12`, each worth 10, must still total 20 after removing duplicate rows. The [round-trip tests](../backend/tests/test_import_identity.py) compare the import, quality result, preview and exported records. If an old export already lost digits, repeat the transformation from the original. Existing generated files and stored profiles are not rewritten on upgrade.
 
 ## Preview and enqueue a transformation
