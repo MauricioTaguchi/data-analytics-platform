@@ -1,5 +1,7 @@
 -r requirements.txt
+# Workload probes use httpx directly. Starlette's TestClient requires httpx2.
 httpx==0.29.0
+httpx2==2.18.1
 mypy==2.4.1
 pip-audit==2.10.1
 pypdf==7.3.1

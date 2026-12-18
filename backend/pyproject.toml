@@ -9,6 +9,7 @@ ignore = ["E501", "B008"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
+filterwarnings = ["error::DeprecationWarning"]
 
 [tool.coverage.run]
 branch = true

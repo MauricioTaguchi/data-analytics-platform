@@ -197,8 +197,10 @@ def test_migration_preserves_legacy_sessions_and_active_tokens(tmp_path, monkeyp
     config.set_main_option("script_location", str(backend_root / "alembic"))
     command.upgrade(config, "20261111_0016")
     migration_engine = create_engine(database_url)
-    expires_at = datetime.now(timezone.utc) + timedelta(days=1)
-    revoked_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(days=1)
+    revoked_at = now - timedelta(hours=1)
+    timestamps = text("SELECT jti, expires_at, revoked_at FROM refresh_sessions ORDER BY id")
     try:
         with migration_engine.begin() as connection:
             connection.execute(
@@ -213,16 +215,25 @@ def test_migration_preserves_legacy_sessions_and_active_tokens(tmp_path, monkeyp
                         "INSERT INTO refresh_sessions (user_id, jti, expires_at, revoked_at) "
                         "VALUES (1, :jti, :expires_at, :revoked_at)"
                     ),
-                    {"jti": jti, "expires_at": expires_at, "revoked_at": revoked},
+                    # Reproduce the legacy SQLite representation, including the UTC offset.
+                    {
+                        "jti": jti,
+                        "expires_at": expires_at.isoformat(" "),
+                        "revoked_at": revoked.isoformat(" ") if revoked is not None else None,
+                    },
                 )
+            before = connection.execute(timestamps).all()
+            assert [
+                (jti, datetime.fromisoformat(expiry), datetime.fromisoformat(revoked) if revoked is not None else None)
+                for jti, expiry, revoked in before
+            ] == [("legacy-active", expires_at, None), ("legacy-revoked", expires_at, revoked_at)]
         command.upgrade(config, "20261111_0017")
         with migration_engine.connect() as connection:
+            assert connection.execute(timestamps).all() == before
             rows = connection.execute(
-                text("SELECT jti, family_id, consumed_at, revoked_at FROM refresh_sessions ORDER BY id")
+                text("SELECT jti, family_id, consumed_at FROM refresh_sessions ORDER BY id")
             ).all()
-            assert rows[0] == ("legacy-active", "legacy-active", None, None)
-            assert rows[1][:3] == ("legacy-revoked", "legacy-revoked", None)
-            assert rows[1][3] is not None
+            assert rows == [("legacy-active", "legacy-active", None), ("legacy-revoked", "legacy-revoked", None)]
         family_column = next(
             column for column in inspect(migration_engine).get_columns("refresh_sessions")
             if column["name"] == "family_id"

@@ -181,6 +181,24 @@ liveTest("authenticated workflow persists transformations and undo before report
   expect((await page.request.get(`${datasetUrl}/preview`, { headers })).status()).toBe(404);
   await expect(page.locator(".dataset-strip")).toContainText("sales_sample.csv");
 
+  const nested = [{ code: "001", meta: { id: "012", flags: [true, false] }, total: 42 }];
+  await uploadInput.setInputFiles({
+    name: "nested.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(nested)),
+  });
+  await expect(page.getByText("Your dataset is saved and ready to explore.")).toBeVisible({ timeout: 30_000 });
+  const previewTable = page.getByRole("table", { name: "Loaded dataset preview" });
+  await expect(previewTable).toContainText('"id":"012"');
+  await expect(previewTable).toContainText('"flags":[true,false]');
+
+  await page.getByLabel("Rule 1", { exact: true }).selectOption("range");
+  await page.getByLabel("Rule column 1", { exact: true }).selectOption("total");
+  await page.getByLabel("Minimum", { exact: true }).fill("9007199254740993");
+  await page.getByRole("button", { name: "Save contract version", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("cannot be represented safely");
+  await page.getByLabel("Minimum", { exact: true }).fill("0.001");
+  await page.getByRole("button", { name: "Save contract version", exact: true }).click();
+  await expect(page.getByText(/Contract version 1 saved/)).toBeVisible();
+
   await page.getByRole("button", { name: "Delete project", exact: true }).click();
   const projectDeletion = page.getByRole("dialog", { name: "Delete project?", exact: true });
   await projectDeletion.getByLabel("Type DELETE to confirm", { exact: true }).fill("DELETE");

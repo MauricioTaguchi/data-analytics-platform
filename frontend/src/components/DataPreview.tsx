@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { DataRow } from "../data-utils";
+import { cellText, type DataRow } from "../data-utils";
 
 type Props = { rows: DataRow[]; columns: string[]; visibleColumns: string[]; search: string; onSearch: (value: string) => void };
 
@@ -10,7 +10,7 @@ export function inferPreviewType(rows: DataRow[], column: string) {
   for (const row of rows) {
     const value = row[column];
     if (value === null || value === undefined) continue;
-    types.add(typeof value === "string" ? "text" : typeof value);
+    types.add(Array.isArray(value) ? "array" : typeof value === "string" ? "text" : typeof value);
     if (types.size > 1) return "mixed";
   }
   return types.values().next().value || "empty";
@@ -25,8 +25,7 @@ export function previewPage(rows: DataRow[], requestedPage: number) {
 
 function formatValue(value: DataRow[string] | undefined) {
   if (value === null || value === undefined) return <span className="null-value">null</span>;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return value;
+  return cellText(value);
 }
 
 export function DataPreview({ rows, columns, visibleColumns, search, onSearch }: Props) {

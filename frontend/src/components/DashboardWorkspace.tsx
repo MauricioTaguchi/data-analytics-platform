@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createChart, createDashboard, describeApiError, fetchChartData, isRequestCancelled, listCharts, listDashboards, type Aggregation, type Chart, type ChartData, type ChartType, type Dashboard } from "../api-client";
-import type { DataRow } from "../data-utils";
+import { cellText, type DataRow } from "../data-utils";
 
 type ChartDefaults = { dimension: string; measure: string; aggregation: Aggregation };
 type Props = { defaults?: ChartDefaults; live: boolean; projectId: number | null; datasetId: number | null; rows: DataRow[]; columns: string[]; externalBusy: boolean; onNotice: (message: string) => void; onBusyChange: (busy: boolean) => void };
@@ -50,8 +50,8 @@ function numericValuesFor(rows: DataRow[], column: string) {
 }
 
 function finiteNumber(value: unknown): number | null {
-  if (value === null || value === undefined || typeof value === "boolean"
-    || (typeof value === "string" && value.trim() === "")) return null;
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  if (typeof value === "string" && !value.trim()) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -137,7 +137,7 @@ export function buildLocalChartData(rows: DataRow[], xColumn: string, yColumn: s
   }
   const groups = new Map<string | null, ChartAccumulator>();
   for (const row of rows) {
-    const key = row[xColumn] == null ? null : String(row[xColumn]);
+    const key = row[xColumn] == null ? null : cellText(row[xColumn]);
     const raw = row[yColumn];
     const parsed = finiteNumber(typeof raw === "boolean" ? Number(raw) : raw);
     const hasValue = parsed !== null;
@@ -255,7 +255,7 @@ export function ChartVisual({ data, type = "bar" }: { data: ChartData | null; ty
   if (data?.source_row_count === 0) return <div className="empty-state"><strong>No matching rows</strong><span>This chart’s current result contains no source rows.</span></div>;
   if (type === "table" && data?.rows.length) {
     const tableColumns = Object.keys(data.rows[0] || {});
-    return <><ChartLimitNotice data={data} shown={Math.min(data.rows.length, 20)} available={data.rows.length} unit="rows" /><div className="chart-table"><table><thead><tr>{tableColumns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{data.rows.slice(0, 20).map((row, index) => <tr key={index}>{tableColumns.map((column) => <td key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody></table></div></>;
+    return <><ChartLimitNotice data={data} shown={Math.min(data.rows.length, 20)} available={data.rows.length} unit="rows" /><div className="chart-table"><table><thead><tr>{tableColumns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{data.rows.slice(0, 20).map((row, index) => <tr key={index}>{tableColumns.map((column) => <td key={column}>{cellText(row[column] ?? "—")}</td>)}</tr>)}</tbody></table></div></>;
   }
   if (type === "scatter" && data && !data.labels.length) return <div className="empty-state"><strong>No valid numeric pairs</strong><span>Scatter charts require finite numeric X and Y values in the same row.</span></div>;
   if (data && !data.labels.length) return <div className="empty-state"><strong>No usable values</strong><span>The result contains no values that this chart can display. Review the metric and missing-value counts.</span></div>;

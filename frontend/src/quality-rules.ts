@@ -8,6 +8,16 @@ export function newQualityRule(id: string, column: string): QualityRuleDraft {
 export function qualityRuleDraft(rule: QualityRule): QualityRuleDraft {
   return { id: rule.id, kind: rule.kind, column: rule.column || "", min: rule.min == null ? "" : String(rule.min), max: rule.max == null ? "" : String(rule.max), values: JSON.stringify(rule.values || []), schema: JSON.stringify(rule.expected_schema || {}, null, 2), allowExtra: rule.allow_extra_columns || false };
 }
+function rangeBound(input: string) {
+  if (!input.trim()) return undefined;
+  const bound = Number(input);
+  if (!Number.isFinite(bound)) throw new Error("Range bounds must be finite numbers.");
+  if (Number.isInteger(bound) && !Number.isSafeInteger(bound)) {
+    throw new Error("This range bound cannot be represented safely. For identifiers, use quoted text in Accepted values.");
+  }
+  return bound;
+}
+
 export function buildQualityRules(drafts: QualityRuleDraft[]): QualityRule[] {
   if (!drafts.length || drafts.length > 50) throw new Error("A quality contract must contain between 1 and 50 rules.");
   return drafts.map((draft) => {
@@ -20,9 +30,8 @@ export function buildQualityRules(drafts: QualityRuleDraft[]): QualityRule[] {
     if (!draft.column) throw new Error("Select a column for every quality rule.");
     if (draft.kind === "range") {
       if (!draft.min.trim() && !draft.max.trim()) throw new Error("A range rule requires a minimum or maximum.");
-      const min = draft.min.trim() ? Number(draft.min) : undefined;
-      const max = draft.max.trim() ? Number(draft.max) : undefined;
-      if ((min !== undefined && !Number.isFinite(min)) || (max !== undefined && !Number.isFinite(max))) throw new Error("Range bounds must be finite numbers.");
+      const min = rangeBound(draft.min);
+      const max = rangeBound(draft.max);
       if (min !== undefined && max !== undefined && min > max) throw new Error("The minimum cannot exceed the maximum.");
       return { ...common, column: draft.column, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
     }
