@@ -188,6 +188,7 @@ class Journey:
         self.email = f"workload-{run_id}-{index}@example.com"
         self.password = f"Workload1-{secrets.token_hex(16)}"
         self.refresh_token: str | None = None
+        self.project_id: int | None = None
         self.report_id: int | None = None
         self.jobs: set[str] = set()
         self.created = {"users": 0, "projects": 0, "datasets": 0, "reports": 0}
@@ -304,6 +305,7 @@ class Journey:
         project = self.json("create_project", "POST", "/api/v1/projects", expected=201,
                             json={"name": f"Synthetic {self.fixture.format} journey {self.index}"})
         project_id = self.identifier(project["id"], "project_id")
+        self.project_id = project_id
         self.created["projects"] = 1
         admitted = self.json("upload", "POST", f"/api/v1/datasets/project/{project_id}", expected=202,
                              files={"file": (f"fixture.{self.fixture.format}", self.fixture.body, CONTENT_TYPES[self.fixture.format])})
@@ -356,8 +358,8 @@ class Journey:
         self.logout()
 
     def cleanup(self):
-        # The API has no project/dataset/account deletion. The disposable
-        # deployment must reclaim those rows and files after evidence is saved.
+        # Retain source/history for evidence review until the disposable
+        # deployment is destroyed. Remove reports only in the original project.
         if not self.refresh_token and (self.report_id or self.jobs):
             try:
                 self.tokens(self.json("cleanup_login", "POST", "/api/v1/auth/login", cleanup=True,
@@ -371,7 +373,7 @@ class Journey:
                 self.cleanup_errors.append("cancel_job")
         if self.report_id:
             try:
-                self.request("delete_report", "DELETE", f"/api/v1/reports/{self.report_id}", expected=(204, 404), cleanup=True)
+                self.request("delete_report", "DELETE", f"/api/v1/reports/{self.report_id}?project_id={self.project_id}", expected=(204,), cleanup=True)
             except Exception:
                 self.cleanup_errors.append("delete_report")
         try:

@@ -26,4 +26,6 @@ For example, four values of 10 in category A and one value of 100 in B give cate
 - An empty filtered population is identified separately from a recorded zero. Missing line values are gaps; missing bars have no bar. An all-missing sum/count displays its zero-observation basis.
 - Source-row and contributing-value counts describe the filtered population before display limits. They are not a confidence interval, a data-quality guarantee or proof of completeness in the originating business system.
 
+For a line with recorded rows in January, February and March and values `[10, null, 30]`, mean, minimum and maximum keep all three labels and a gap in February. Sum returns `[10, 0, 30]` and count returns `[1, 0, 1]`. The API only includes categories present after filtering. It does not invent rows for months absent from the source.
+
 Use the [sales replay case](SALES_REPLAY_CASE.md) to check a concrete decision and its denominators.

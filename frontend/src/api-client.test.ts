@@ -1,7 +1,7 @@
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiClient, authenticate, fetchOperationCatalog, applyDatasetTransformation, saveQualityContract, startQualityEvaluation, pinDatasetSnapshot, cancelJob, createChart, createDashboard, defaultApiUrlForHostname, disconnectApi, downloadDataset, fetchDataset, hasActiveSession, onSessionExpired, startDatasetProfile, undoDatasetTransformation } from "./api-client";
+import { apiClient, authenticate, listReports, deleteReport, fetchOperationCatalog, applyDatasetTransformation, saveQualityContract, startQualityEvaluation, pinDatasetSnapshot, cancelJob, createChart, createDashboard, defaultApiUrlForHostname, disconnectApi, downloadDataset, fetchDataset, hasActiveSession, onSessionExpired, startDatasetProfile, undoDatasetTransformation } from "./api-client";
 
 const originalAdapter = apiClient.defaults.adapter;
 
@@ -18,6 +18,27 @@ afterEach(async () => {
   apiClient.defaults.adapter = async (config) => response(config, 204, null);
   await disconnectApi();
   apiClient.defaults.adapter = originalAdapter;
+});
+
+describe("report ownership", () => {
+  it("rejects a report list belonging to another project", async () => {
+    apiClient.defaults.adapter = async (config) => response(config, 200, [{ id: 87, project_id: 1 }]);
+    await expect(listReports(2)).rejects.toThrow("selected project");
+    await expect(listReports(1)).resolves.toEqual([{ id: 87, project_id: 1 }]);
+  });
+
+  it("requires both IDs before sending a delete request", async () => {
+    const calls: InternalAxiosRequestConfig[] = [];
+    apiClient.defaults.adapter = async (config) => {
+      calls.push(config);
+      return response(config, 204, null);
+    };
+    await expect(deleteReport(87, 0)).rejects.toThrow("Project ID");
+    await expect(deleteReport(-1, 2)).rejects.toThrow("Report ID");
+    await deleteReport(87, 2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: "delete", url: "/reports/87", params: { project_id: 2 } });
+  });
 });
 
 describe("API session client", () => {

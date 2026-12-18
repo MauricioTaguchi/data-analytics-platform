@@ -184,10 +184,13 @@ def test_dashboard_chart_and_report_flow(client, auth_headers, monkeypatch, tmp_
     download = client.get(status.json()["download_url"], headers=auth_headers)
     assert download.status_code == 200
     assert download.headers["content-type"] == "application/pdf"
-    deleted = client.delete(
-        f"/api/v1/reports/{report.json()['report_id']}",
-        headers=auth_headers,
-    )
+    route = f"/api/v1/reports/{report.json()['report_id']}"
+    other = client.post("/api/v1/projects", json={"name": "Another project"}, headers=auth_headers).json()
+    assert client.delete(route, headers=auth_headers).status_code == 422
+    assert client.delete(route, params={"project_id": 0}, headers=auth_headers).status_code == 422
+    assert client.delete(route, params={"project_id": other["id"]}, headers=auth_headers).status_code == 404
+    assert client.get(status.json()["download_url"], headers=auth_headers).content == download.content
+    deleted = client.delete(route, params={"project_id": project_id}, headers=auth_headers)
     assert deleted.status_code == 204
     assert client.get(status.json()["download_url"], headers=auth_headers).status_code == 404
 

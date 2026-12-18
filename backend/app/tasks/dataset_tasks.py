@@ -469,11 +469,14 @@ def profile_dataset_task(self, dataset_id: int):
             stage="reading",
         )
         dataset_snapshot = SimpleNamespace(stored_path=input_path, csv_options=dataset.csv_options)
+        expected = SnapshotService.input_identity(db, dataset_id, input_path)
         db.commit()
         profile = run_profile(
             SnapshotRef.from_dataset(dataset_snapshot), ResourcePolicy.configured(),
             checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
+            expected_sha256=expected[1] if expected else None, expected_size_bytes=expected[2] if expected else None,
         )
+        verified = SnapshotService.verify_read(input_path, expected) if expected else None
         JobService.ensure_result_size(profile, label="Dataset profile")
         _lease_checkpoint(db, task_id, attempt_token)
         JobService.lock_owner(db, owner_id)
@@ -497,6 +500,10 @@ def profile_dataset_task(self, dataset_id: int):
             or dataset.status != "profiling"
         ):
             raise ValueError("Dataset changed while its profile was being built.")
+        if SnapshotService.input_identity(db, dataset_id, input_path, lock=True) != expected:
+            raise ValueError("The input snapshot manifest changed while profiling.")
+        if verified:
+            SnapshotService.verify_unchanged(input_path, verified)
         dataset.profile_json = profile
         dataset.status = "profiled"
         result = {"status": "completed", "dataset_id": dataset.id, "progress": 100}
@@ -616,6 +623,7 @@ def preview_transformation_task(
         if dataset.version != expected_version:
             raise ValueError("Dataset version changed before preview execution.")
         stored_path = str(dataset.stored_path)
+        expected = SnapshotService.input_identity(db, dataset_id, stored_path)
         dataset_snapshot = SimpleNamespace(status=str(dataset.status), stored_path=stored_path, csv_options=dataset.csv_options)
         owner_id = int(job.owner_id)
         final_path = storage.root / f"preview-{uuid4().hex}.parquet"
@@ -629,11 +637,14 @@ def preview_transformation_task(
             - DatasetService.tracked_storage_usage_bytes(db, owner_id),
         )
         db.commit()
+        verified = SnapshotService.verify_read(stored_path, expected) if expected else None
         result = DatasetService.preview_transformation(
             dataset_snapshot, operation, parameters, engine_name=engine_name, operation_version=operation_version,
             output_path=preview_path, quota_remaining_bytes=quota_remaining,
             checkpoint=lambda: _lease_checkpoint(db, task_id, attempt_token),
         )
+        if verified:
+            SnapshotService.verify_unchanged(stored_path, verified)
         _lease_checkpoint(db, task_id, attempt_token)
         current_dataset = (
             db.query(Dataset)

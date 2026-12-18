@@ -353,8 +353,9 @@ def query_parquet(path: Path, chart) -> dict | None:
             if invalid_count:
                 raise ValueError("Pie charts require finite, non-negative category values.")
         source_total, valid_count = connection.execute(f"SELECT COUNT(*), COUNT({value}) FROM {source}", parameters).fetchone()
-        grouped_query = (f"SELECT {x} AS label, {expression} AS value FROM {source} GROUP BY {x} "
-                         f"HAVING {expression} IS NOT NULL")
+        grouped_query = f"SELECT {x} AS label, {expression} AS value FROM {source} GROUP BY {x}"
+        if chart.chart_type != "line":
+            grouped_query += f" HAVING {expression} IS NOT NULL"
         grouped_count = 0
         if chart.chart_type == "pie":
             total, minimum, maximum, total_value = connection.execute(

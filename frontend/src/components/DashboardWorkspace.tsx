@@ -117,18 +117,22 @@ export function buildLocalChartData(rows: DataRow[], xColumn: string, yColumn: s
     if (minimum === maximum) {
       return localMetric({ labels: [String(minimum)], values: [values.length], rows: [] }, rows, xColumn, yColumn, aggregation, type, values.length);
     }
-    const binCount = 10;
-    const width = (maximum - minimum) / binCount;
-    const counts = Array.from({ length: binCount }, () => 0);
-    for (const value of values) {
-      counts[Math.min(binCount - 1, Math.floor((value - minimum) / width))] += 1;
+    // Distinct cut points can be closer than a cent. Never merge their labels by rounding.
+    const edges = [minimum];
+    for (let i = 1; i < 10; i++) {
+      const ratio = i / 10;
+      const edge = Number.isFinite(maximum - minimum)
+        ? minimum + (maximum - minimum) * ratio
+        : minimum * (1 - ratio) + maximum * ratio;
+      if (edge > edges[edges.length - 1] && edge < maximum) edges.push(edge);
     }
-    const formatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-    const labels = counts.map((_, index) => {
-      const start = minimum + width * index;
-      const end = index === binCount - 1 ? maximum : minimum + width * (index + 1);
-      return `${formatter.format(start)}–${formatter.format(end)}`;
-    });
+    edges.push(maximum);
+    const upperBounds = edges.slice(1);
+    const counts = upperBounds.map(() => 0);
+    for (const value of values) counts[upperBounds.findIndex((upper) => value <= upper)] += 1;
+    const rounded = edges.map((edge) => formatChartNumber(edge));
+    const bounds = new Set(rounded).size === edges.length ? rounded : edges.map(String);
+    const labels = upperBounds.map((_, i) => `${i === 0 ? "[" : "("}${bounds[i]}, ${bounds[i + 1]}]`);
     return localMetric({ labels, values: counts, rows: [] }, rows, xColumn, yColumn, aggregation, type, values.length);
   }
   const groups = new Map<string | null, ChartAccumulator>();
@@ -157,18 +161,16 @@ export function buildLocalChartData(rows: DataRow[], xColumn: string, yColumn: s
       });
     }
   }
-  const keys = [...groups.entries()]
-    .filter(([, group]) => aggregation === "sum" || aggregation === "count" || group.numericCount > 0)
-    .map(([label]) => label);
+  const keys = [...groups.keys()];
   let missingLabel = "(Missing)";
   while (groups.has(missingLabel)) missingLabel += " (null)";
   const labels = keys.map((key) => key ?? missingLabel);
   const values = keys.map((label) => {
     const group = groups.get(label)!;
     if (aggregation === "count") return group.count;
-    if (aggregation === "mean") return group.numericCount ? group.sum / group.numericCount : 0;
-    if (aggregation === "min") return group.numericCount ? group.min : 0;
-    if (aggregation === "max") return group.numericCount ? group.max : 0;
+    if (aggregation === "mean") return group.numericCount ? group.sum / group.numericCount : null;
+    if (aggregation === "min") return group.numericCount ? group.min : null;
+    if (aggregation === "max") return group.numericCount ? group.max : null;
     return group.sum;
   });
   const validCount = [...groups.values()].reduce((total, group) => total + (aggregation === "count" ? group.count : group.numericCount), 0);
@@ -176,7 +178,11 @@ export function buildLocalChartData(rows: DataRow[], xColumn: string, yColumn: s
 }
 
 const CHART_COLORS = ["#155eef", "#0e9384", "#7f56d9", "#f79009", "#d92d20", "#2e90fa", "#12b76a", "#ee46bc"];
-const CHART_NUMBER_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const chartNumbers = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 12 });
+function formatChartNumber(value: number) {
+  const magnitude = Math.abs(value);
+  return magnitude > 0 && (magnitude < 1e-8 || magnitude >= 1e12) ? value.toExponential() : chartNumbers.format(value);
+}
 
 function chartValueHeading(data: ChartData, type: ChartType) {
   if (type === "scatter") return `Y: ${data.value_column || "selected Y value"}`;
@@ -256,8 +262,11 @@ export function ChartVisual({ data, type = "bar" }: { data: ChartData | null; ty
   if (!data) return <div className="empty-state"><strong>No chart yet</strong><span>Choose dimensions and build a chart.</span></div>;
   if (type === "kpi") {
     const value = numericValues[0];
-    const displayValue = value === null ? "—" : CHART_NUMBER_FORMAT.format(value);
-    return <div className="kpi-visual"><span>{String(data.labels[0])}</span><strong>{displayValue}</strong></div>;
+    const displayValue = value === null ? "—" : formatChartNumber(value);
+    return <>
+      <div className="kpi-visual"><span>{String(data.labels[0])}</span><strong>{displayValue}</strong></div>
+      {value !== null && <details className="chart-values"><summary>View exact value</summary><p>{String(value)}</p></details>}
+    </>;
   }
   if (type === "pie") {
     if (data.truncated) return <div className="empty-state"><strong>Incomplete pie data</strong><span>A pie chart needs the complete total. Narrow the dataset or choose another chart type.</span></div>;
@@ -275,7 +284,7 @@ export function ChartVisual({ data, type = "bar" }: { data: ChartData | null; ty
       cursor += (value / total) * 100;
       return `${CHART_COLORS[index % CHART_COLORS.length]} ${start}% ${cursor}%`;
     });
-    return <>{categories.length > 8 ? <ChartNotice>All {categoryCount} categories are included. The final {categoryCount - 7} categories are combined as Other.</ChartNotice> : data.grouped_count ? <ChartNotice>All {categoryCount} categories are included; {data.grouped_count} categories are combined as Other.</ChartNotice> : null}<div className="pie-layout" role="img" aria-label="Generated pie chart" aria-describedby={`${valuesId}-caption`} aria-details={valuesId}><div className="pie-chart" style={{ background: `conic-gradient(${stops.join(",")})` }}><span>{CHART_NUMBER_FORMAT.format(total)}</span></div><div className="pie-legend">{slices.map(({ label, value }, index) => <div key={`${label}-${index}`}><i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} /><span title={`${label}: ${CHART_NUMBER_FORMAT.format(value)}`}>{label}</span><strong>{((value / total) * 100).toFixed(1)}%</strong></div>)}</div></div><ChartValuesTable id={valuesId} data={data} type={type} rows={slices.map((slice) => ({ ...slice, share: `${((slice.value / total) * 100).toFixed(1)}%` }))} total={total} /></>;
+    return <>{categories.length > 8 ? <ChartNotice>All {categoryCount} categories are included. The final {categoryCount - 7} categories are combined as Other.</ChartNotice> : data.grouped_count ? <ChartNotice>All {categoryCount} categories are included; {data.grouped_count} categories are combined as Other.</ChartNotice> : null}<div className="pie-layout" role="img" aria-label="Generated pie chart" aria-describedby={`${valuesId}-caption`} aria-details={valuesId}><div className="pie-chart" style={{ background: `conic-gradient(${stops.join(",")})` }}><span>{formatChartNumber(total)}</span></div><div className="pie-legend">{slices.map(({ label, value }, index) => <div key={`${label}-${index}`}><i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} /><span title={`${label}: ${formatChartNumber(value)}`}>{label}</span><strong>{((value / total) * 100).toFixed(1)}%</strong></div>)}</div></div><ChartValuesTable id={valuesId} data={data} type={type} rows={slices.map((slice) => ({ ...slice, share: `${((slice.value / total) * 100).toFixed(1)}%` }))} total={total} /></>;
   }
   if (type === "scatter") {
     const pairs = data.labels.flatMap((label, index) => {
@@ -290,7 +299,7 @@ export function ChartVisual({ data, type = "bar" }: { data: ChartData | null; ty
     const yMin = Math.min(...points.map((point) => point.y));
     const yMax = Math.max(...points.map((point) => point.y));
     const omitted = (data.omitted_count ?? 0) + data.labels.length - pairs.length;
-    return <><ChartLimitNotice data={data} shown={points.length} available={pairs.length} unit="numeric pairs" />{omitted ? <ChartNotice>{omitted} rows without a finite numeric X/Y pair were excluded.</ChartNotice> : null}<div className="line-chart" role="img" aria-label="Generated scatter chart" aria-describedby={`${valuesId}-caption`} aria-details={valuesId}><svg viewBox="0 0 600 260" preserveAspectRatio="none" aria-hidden="true"><path className="line-grid" d="M30 30H570 M30 80H570 M30 130H570 M30 180H570 M30 230H570" />{points.map((point, index) => <circle key={index} cx={xMin === xMax ? 300 : 30 + ((point.x - xMin) / (xMax - xMin)) * 540} cy={yMin === yMax ? 130 : 230 - ((point.y - yMin) / (yMax - yMin)) * 200} r="5"><title>{`X: ${point.x}; Y: ${point.y}`}</title></circle>)}</svg><div><span>X: {CHART_NUMBER_FORMAT.format(xMin)} to {CHART_NUMBER_FORMAT.format(xMax)}</span><span>Y: {CHART_NUMBER_FORMAT.format(yMin)} to {CHART_NUMBER_FORMAT.format(yMax)}</span></div></div><ChartValuesTable id={valuesId} data={data} type={type} rows={points.map((point) => ({ label: point.x, value: point.y }))} /></>;
+    return <><ChartLimitNotice data={data} shown={points.length} available={pairs.length} unit="numeric pairs" />{omitted ? <ChartNotice>{omitted} rows without a finite numeric X/Y pair were excluded.</ChartNotice> : null}<div className="line-chart" role="img" aria-label="Generated scatter chart" aria-describedby={`${valuesId}-caption`} aria-details={valuesId}><svg viewBox="0 0 600 260" preserveAspectRatio="none" aria-hidden="true"><path className="line-grid" d="M30 30H570 M30 80H570 M30 130H570 M30 180H570 M30 230H570" />{points.map((point, index) => <circle key={index} cx={xMin === xMax ? 300 : 30 + ((point.x - xMin) / (xMax - xMin)) * 540} cy={yMin === yMax ? 130 : 230 - ((point.y - yMin) / (yMax - yMin)) * 200} r="5"><title>{`X: ${point.x}; Y: ${point.y}`}</title></circle>)}</svg><div><span>X: {formatChartNumber(xMin)} to {formatChartNumber(xMax)}</span><span>Y: {formatChartNumber(yMin)} to {formatChartNumber(yMax)}</span></div></div><ChartValuesTable id={valuesId} data={data} type={type} rows={points.map((point) => ({ label: point.x, value: point.y }))} /></>;
   }
   if (type === "line") {
     const values = numericValues.slice(0, 24);
@@ -317,7 +326,7 @@ export function ChartVisual({ data, type = "bar" }: { data: ChartData | null; ty
   const baseline = (maximum / range) * 100;
   return <><ChartLimitNotice data={data} shown={displayedValues.length} available={data.labels.length} unit="categories" />{finiteValues.length < displayedValues.length ? <ChartNotice>Missing or invalid values are marked — and have no bar.</ChartNotice> : null}{minimum < 0 ? <ChartNotice>Negative values extend below the zero baseline.</ChartNotice> : null}<div className="bar-chart" role="img" aria-label="Generated data chart" aria-describedby={`${valuesId}-caption`} aria-details={valuesId}>{data.labels.slice(0, 12).map((label, index) => {
     const value = displayedValues[index];
-    return <div className="bar-item" key={`${label}-${index}`}><div className="bar-value">{value === null ? "—" : CHART_NUMBER_FORMAT.format(value)}</div><div className="bar-track" style={{ position: "relative" }}><i aria-hidden="true" style={{ position: "absolute", top: `${baseline}%`, left: 0, right: 0, borderTop: "1px solid var(--border-strong)" }} />{value === null ? null : <span className={value < 0 ? "negative" : undefined} style={{ position: "absolute", top: `${value >= 0 ? ((maximum - value) / range) * 100 : baseline}%`, height: `${(Math.abs(value) / range) * 100}%`, left: "50%", transform: "translateX(-50%)" }} />}</div><small title={String(label)}>{String(label)}</small></div>;
+    return <div className="bar-item" key={`${label}-${index}`}><div className="bar-value">{value === null ? "—" : formatChartNumber(value)}</div><div className="bar-track" style={{ position: "relative" }}><i aria-hidden="true" style={{ position: "absolute", top: `${baseline}%`, left: 0, right: 0, borderTop: "1px solid var(--border-strong)" }} />{value === null ? null : <span className={value < 0 ? "negative" : undefined} style={{ position: "absolute", top: `${value >= 0 ? ((maximum - value) / range) * 100 : baseline}%`, height: `${(Math.abs(value) / range) * 100}%`, left: "50%", transform: "translateX(-50%)" }} />}</div><small title={String(label)}>{String(label)}</small></div>;
   })}</div><ChartValuesTable id={valuesId} data={data} type={type} rows={data.labels.slice(0, 12).map((label, index) => ({ label, value: displayedValues[index] }))} /></>;
 }
 
@@ -326,6 +335,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [charts, setCharts] = useState<Chart[]>([]);
   const [data, setData] = useState<ChartData | null>(null);
+  const [persisted, setPersisted] = useState(false);
   const [dataType, setDataType] = useState<ChartType>("bar");
   const [xColumn, setXColumn] = useState(defaults?.dimension ?? (columns.includes("category") ? "category" : columns[0] || ""));
   const [yColumn, setYColumn] = useState(defaults?.measure ?? (columns.includes("total") ? "total" : columns.find((column) => typeof rows[0]?.[column] === "number") || columns[0] || ""));
@@ -351,10 +361,11 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
     setDashboards([]);
     setCharts([]);
     setData(null);
+    setPersisted(false);
     setSelectedDashboardId(null);
     setVisualTitle("");
     const controller = new AbortController();
-    if (live && projectId) {
+    if (live && projectId && datasetId) {
       void listDashboards(projectId, controller.signal)
         .then((items) => {
           if (controller.signal.aborted) return;
@@ -364,7 +375,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
         .catch((error) => { if (!isRequestCancelled(error)) setDashboards([]); });
     }
     return () => controller.abort();
-  }, [live, projectId]);
+  }, [live, projectId, datasetId, rows]);
 
   useEffect(() => () => {
     if (requestFence.invalidate()) onBusyChange(false);
@@ -375,10 +386,14 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
     setBusy(true);
     onBusyChange(true);
     try {
-      const savedCharts = await listCharts(dashboard.id, request.controller.signal);
+      const savedCharts = (await listCharts(dashboard.id, request.controller.signal))
+        .filter((chart) => chart.dataset_id === datasetId);
       if (!requestFence.isCurrent(request)) return;
       setSelectedDashboardId(dashboard.id);
       setCharts(savedCharts);
+      setData(null);
+      setPersisted(false);
+      setVisualTitle(dashboard.name);
       if (savedCharts[0]) {
         const chartData = await fetchChartData(savedCharts[0].id, request.controller.signal);
         if (!requestFence.isCurrent(request)) return;
@@ -386,9 +401,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
         setDataType(savedCharts[0].chart_type);
         setChartType(savedCharts[0].chart_type);
         setVisualTitle(savedCharts[0].title);
-      } else {
-        setData(null);
-        setVisualTitle(dashboard.name);
+        setPersisted(true);
       }
     }
     catch (error) {
@@ -419,6 +432,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
       if (!live || !projectId || !datasetId) {
         if (!requestFence.isCurrent(request)) return;
         setData(buildLocalChartData(rows, activeXColumn, activeYColumn, aggregation, chartType));
+        setPersisted(false);
         setDataType(chartType);
         setVisualTitle(title);
         onNotice("Interactive demo chart generated from the local preview (up to 100 rows)."); return;
@@ -441,6 +455,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
       if (!requestFence.isCurrent(request)) return;
       const chartData = await fetchChartData(chart.id, request.controller.signal);
       if (!requestFence.isCurrent(request)) return;
+      setPersisted(true);
       setCharts((items) => [chart, ...items]); setData(withChartDefinition(chartData, chart)); setDataType(chart.chart_type); setVisualTitle(chart.title);
       onNotice("Dashboard chart persisted and loaded from the API.");
     } catch (error) {
@@ -461,6 +476,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
     try {
       const chartData = await fetchChartData(chart.id, request.controller.signal);
       if (!requestFence.isCurrent(request)) return;
+      setPersisted(true);
       setData(withChartDefinition(chartData, chart)); setDataType(chart.chart_type); setChartType(chart.chart_type); setVisualTitle(chart.title);
     }
     catch (error) {
@@ -474,7 +490,7 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
     }
   }
 
-  return <section className="dashboard-layout"><article className="panel chart-config"><div className="panel-header"><div><h2>Dashboard builder</h2><p>Turn transformed datasets into decision-ready visualizations</p></div><span className={live ? "status-pill success" : "status-pill"}>{live ? "Persisted" : "Demo"}</span></div>
+  return <section className="dashboard-layout"><article className="panel chart-config"><div className="panel-header"><div><h2>Dashboard builder</h2><p>Turn transformed datasets into decision-ready visualizations</p></div><span className={persisted ? "status-pill success" : "status-pill"}>{persisted ? "Persisted" : live && datasetId ? "Ready" : "Local preview"}</span></div>
     <div className="config-body"><label><span id={`${fieldId}-dimension`}>{chartType === "scatter" ? "X value" : "Dimension"}</span><select aria-labelledby={`${fieldId}-dimension`} value={activeXColumn} onChange={(event) => setXColumn(event.target.value)}>{xColumns.map((column) => <option key={column}>{column}</option>)}</select></label>
       <label><span id={`${fieldId}-measure`}>{chartType === "scatter" ? "Y value" : "Measure"}</span><select aria-labelledby={`${fieldId}-measure`} value={activeYColumn} onChange={(event) => setYColumn(event.target.value)}>{measureColumns.map((column) => <option key={column}>{column}</option>)}</select></label>
       <label><span id={`${fieldId}-aggregation`}>Aggregation</span><select aria-labelledby={`${fieldId}-aggregation`} value={aggregation} disabled={chartType === "scatter" || chartType === "table" || chartType === "histogram"} onChange={(event) => setAggregation(event.target.value as Aggregation)}>{["sum", "mean", "count", "min", "max"].map((item) => <option key={item} disabled={chartType === "pie" && item !== "sum" && item !== "count"}>{item}</option>)}</select></label>
@@ -482,6 +498,6 @@ export function DashboardWorkspace({ defaults, live, projectId, datasetId, rows,
       {chartType === "pie" ? <p>Pie charts compare shares of a sum or count. Choose a bar, line or KPI to compare averages, minima or maxima.</p> : null}
       <button className="primary" disabled={busy || externalBusy || !rows.length || invalidPieAggregation || (chartType === "scatter" && !numericColumns.length)} onClick={buildChart}>{busy ? "Building…" : "Build chart"}</button></div>
     {dashboards.length ? <div className="saved-items"><strong>Saved dashboards</strong>{dashboards.map((dashboard) => <button key={dashboard.id} disabled={busy || externalBusy} aria-pressed={dashboard.id === selectedDashboardId} onClick={() => selectDashboard(dashboard)}>{dashboard.name}</button>)}</div> : null}
-  </article><article className="panel chart-canvas"><div className="panel-header"><div><h2>{visualTitle || `${aggregation} of ${activeYColumn} by ${activeXColumn}`}</h2><p>{data?.labels.length || data?.rows.length || 0} chart records loaded{live ? "" : " from the local preview"}</p></div></div><ChartMetricSummary data={data} type={dataType} /><ChartVisual data={data} type={dataType} />
+  </article><article className="panel chart-canvas"><div className="panel-header"><div><h2>{visualTitle || `${aggregation} of ${activeYColumn} by ${activeXColumn}`}</h2><p>{data?.labels.length || data?.rows.length || 0} chart records loaded{data && !persisted ? " from the local preview" : ""}</p></div></div><ChartMetricSummary data={data} type={dataType} /><ChartVisual data={data} type={dataType} />
     {charts.length ? <div className="chart-tabs">{charts.map((chart) => <button key={chart.id} disabled={busy || externalBusy} onClick={() => openChart(chart)}>{chart.title}</button>)}</div> : null}</article></section>;
 }

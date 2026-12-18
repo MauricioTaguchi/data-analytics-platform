@@ -197,3 +197,17 @@ def test_nullable_boolean_metrics_are_numeric_in_both_engines(tmp_path, kind, ag
     frame = pd.DataFrame({"x": ["a", "a", "b"], "y": [True, None, False]})
     result = both_engines(tmp_path, frame, definition(kind, aggregation=aggregation))
     assert all(type(value) is int for value in result["values"])
+
+
+@pytest.mark.parametrize(("aggregation", "expected"), [
+    ("mean", [10, None, 30]), ("min", [10, None, 30]), ("max", [10, None, 30]),
+    ("sum", [10, 0, 30]), ("count", [1, 0, 1]),
+])
+def test_line_chart_retains_month_without_measurements(tmp_path, aggregation, expected):
+    months = ["2026-01", "2026-02", "2026-03"]
+    result = both_engines(tmp_path, pd.DataFrame({"x": months, "y": [10, None, 30]}),
+                          definition("line", aggregation=aggregation))
+    assert result["labels"] == months
+    assert result["values"] == expected
+    assert result["total_count"] == 3
+    assert result["omitted_count"] == 1

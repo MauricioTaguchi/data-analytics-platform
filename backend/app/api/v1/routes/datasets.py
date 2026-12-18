@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -382,9 +383,14 @@ def preview_dataset(
     try:
         dataset = owned_dataset(db, dataset_id, user.id)
         manifest = SnapshotService.manifest(db, dataset.id, dataset.stored_path)
+        metadata = PreviewCacheService.metadata(manifest)
+        if manifest is not None and metadata is None:
+            if manifest.availability != "AVAILABLE":
+                raise ValueError("The input snapshot has expired.")
+            metadata = {"source_sha256": manifest.sha256, "source_size_bytes": manifest.size_bytes}
         source = SimpleNamespace(
             stored_path=dataset.stored_path, status=dataset.status,
-            preview_cache=PreviewCacheService.metadata(manifest), csv_options=dataset.csv_options,
+            preview_cache=metadata, csv_options=dataset.csv_options,
         )
         # No database transaction/connection is held while a parser runs.
         db.rollback()
@@ -398,6 +404,17 @@ def preview_dataset(
         ) from exc
     except DatasetExpansionLimitError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _check_profile_source(db: Session, dataset: Dataset) -> None:
+    try:
+        path = dataset.stored_path
+        expected = SnapshotService.input_identity(db, dataset.id, path)
+        db.rollback()  # Release admission locks before hashing a cached profile's source.
+        if expected:
+            SnapshotService.verify_read(path, expected)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -422,6 +439,7 @@ def start_profile(
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found.")
     if dataset.profile_json:
+        _check_profile_source(db, dataset)
         return {"task_id": "cached", "status": "SUCCESS", "progress": 100}
 
     active_job = (
@@ -478,7 +496,8 @@ def get_profile(
     profile = dataset.profile_json
     if not profile:
         raise HTTPException(status_code=404, detail="Profiling is not available yet.")
-    return {"dataset_id": dataset.id, "profile": profile}
+    _check_profile_source(db, dataset)
+    return {"dataset_id": dataset_id, "profile": profile}
 
 
 @router.get("/jobs/{task_id}", response_model=JobResponse)
@@ -757,17 +776,31 @@ def undo_transformation(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _download_path():
+    # A request-scoped directory lives through streaming and is reclaimed on
+    # disconnect. A replaced source path cannot change a verified response.
+    with TemporaryDirectory(prefix="dataset-export-") as directory:
+        yield Path(directory) / "verified"
+
+
 @router.get("/{dataset_id}/export")
 def export_dataset(
     dataset_id: int,
+    destination: Path = Depends(_download_path),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     dataset = owned_dataset(db, dataset_id, user.id)
     try:
         DatasetService.ensure_ready(dataset)
+        path = Path(dataset.stored_path)
+        filename = f"processed-{Path(dataset.original_filename).stem}{path.suffix}"
+        expected = SnapshotService.input_identity(db, dataset.id, path)
+        db.rollback()
+        with destination.open("xb") as output:
+            SnapshotService.verify_read(path, expected, copy_to=output)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    path = Path(dataset.stored_path)
-    filename = f"processed-{Path(dataset.original_filename).stem}{path.suffix}"
-    return FileResponse(path, filename=filename, media_type="application/octet-stream")
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Could not prepare the download.") from exc
+    return FileResponse(destination, filename=filename, media_type="application/octet-stream")

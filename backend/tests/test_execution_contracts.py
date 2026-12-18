@@ -124,7 +124,7 @@ def test_pending_transformation_and_audit_keep_v1_after_v2_becomes_current(clien
     assert admitted.status_code == 202
     task_id = admitted.json()["task_id"]
     with SessionLocal() as db:
-        assert db.query(Transformation).filter_by(task_id=task_id).one().operation_version == "1.0.0"
+        assert db.query(Transformation).filter_by(task_id=task_id).one().operation_version == "1.1.0"
     registry = _upgrade_default(monkeypatch)
     assert registry.resolve("drop_duplicates").semantic_version == "2.0.0"
     assert DatasetService.apply_operation(pd.DataFrame({"value": [1, 1, 2]}), "drop_duplicates", {}).empty
@@ -137,8 +137,8 @@ def test_pending_transformation_and_audit_keep_v1_after_v2_becomes_current(clien
     with SessionLocal() as db:
         transformation = db.query(Transformation).filter_by(task_id=task_id).one()
         event = db.query(DatasetEvent).filter_by(task_id=task_id).one()
-        assert transformation.operation_version == event.operation_version == "1.0.0"
-        assert event.result_json["operation_version"] == "1.0.0"
+        assert transformation.operation_version == event.operation_version == "1.1.0"
+        assert event.result_json["operation_version"] == "1.1.0"
         assert pd.read_parquet(transformation.output_path).value.tolist() == [1, 2]
 
 

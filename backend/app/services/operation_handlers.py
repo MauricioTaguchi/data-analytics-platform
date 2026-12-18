@@ -74,3 +74,33 @@ def rename_projection_v1(columns: list[str], parameters: dict) -> list[tuple[str
     if len(renamed) != len(set(renamed)):
         raise ValueError("Renaming would create duplicate column names.")
     return result
+
+
+def comparison_value(value: Any) -> Any:
+    """Compare full nested values without changing or shortening output cells."""
+    import numpy as np
+    import pandas as pd
+
+    if isinstance(value, dict):
+        return ("struct", frozenset((key, comparison_value(item)) for key, item in value.items()))
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return ("list", tuple(comparison_value(item) for item in value))
+    if isinstance(value, (bool, np.bool_)):
+        return ("boolean", bool(value))
+    return None if pd.isna(value) else value
+
+
+def duplicate_mask(frame: Any) -> Any:
+    import pandas as pd
+
+    # Object columns can hold unhashable lists, mappings and Arrow arrays.
+    # Keep native columns vectorized and apply comparisons to a temporary view.
+    keys = frame.copy(deep=False)
+    for name, column in frame.select_dtypes(include="object").items():
+        if pd.api.types.infer_dtype(column, skipna=True) in {"mixed", "mixed-integer"}:
+            keys[name] = column.map(comparison_value)
+    return keys.duplicated(keep="first")
+
+
+def drop_duplicates_v1_1(frame: Any, parameters: dict) -> Any:
+    return frame.loc[~duplicate_mask(frame)]

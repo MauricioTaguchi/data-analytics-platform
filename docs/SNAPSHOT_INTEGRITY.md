@@ -6,6 +6,14 @@ Undo first resolves the current transformation, releases its read transaction, a
 
 Filesystem metadata fencing detects replacement or modification between hashing and publication. The application writes immutable, unique paths. This does not defend against a privileged actor rewriting bytes while deliberately preserving filesystem metadata, or bypassing database controls; operators must restrict volume and database access. Checksums establish content integrity, not backups or availability.
 
+## Reading a verified revision
+
+For snapshots with an origin manifest, the service checks size and SHA-256 before serving a preview, chart or cached profile. The profile worker also verifies its input before and after calculation. A change invalidates the result before publication. The same rule applies to a transformation preview. A synchronous integrity conflict returns HTTP 409. A queued calculation can finish with job status `FAILURE`; check its status before using the result.
+
+An export stages the bytes being hashed in a private temporary directory. The response starts only after the digest matches. A later change to the source path cannot change the response. The request releases its directory when the transfer ends. Allow temporary storage for one file per concurrent download and account for the extra read on chart cache hits.
+
+The [live read tests](../backend/tests/test_live_snapshot_reads.py) change 10 to 90 without changing a file's length. Both cold and cached requests must reject the divergent file.
+
 ## Existing installations
 
 Migration `20261013_0012` creates no fabricated historical hashes. Files created before manifests were recorded remain explicitly `unverified`; their undo still verifies availability but cannot prove original content integrity. The undo receipt reports `snapshot_integrity` and `snapshot_id`, and the snapshot list reports this limitation. Import a trusted original as a new dataset to establish an origin-time verified baseline. Reading and hashing an existing historical file today cannot prove that it was never corrupted.

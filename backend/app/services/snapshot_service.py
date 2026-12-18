@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 from uuid import uuid4
+from typing import BinaryIO
 
 from sqlalchemy.orm import Session
 
@@ -17,9 +18,31 @@ from app.models.transformation import Transformation
 from app.services.job_service import CAPACITY_JOB_STATUSES, JobService
 
 
+class SnapshotIntegrityError(ValueError):
+    """A request cannot rely on the bytes for this revision."""
 
 
 class SnapshotService:
+    @staticmethod
+    def verify_read(
+        path: str | Path, expected: tuple[str, str, int] | None, *, copy_to: BinaryIO | None = None,
+    ) -> VerifiedFile:
+        """Check the bytes used for a live read. Exports stage exactly these bytes."""
+        try:
+            identity = digest_file(path, copy_to=copy_to)
+        except ValueError as exc:
+            raise SnapshotIntegrityError("The dataset snapshot is unavailable.") from exc
+        if expected is not None and (identity.sha256, identity.size_bytes) != expected[1:]:
+            raise SnapshotIntegrityError("The dataset snapshot failed integrity verification.")
+        return identity
+
+    @staticmethod
+    def verify_unchanged(path: str | Path, identity: VerifiedFile) -> None:
+        try:
+            identity.assert_unchanged(path)
+        except (OSError, ValueError) as exc:
+            raise SnapshotIntegrityError("The dataset snapshot changed during the read.") from exc
+
     @staticmethod
     def digest(path: str | Path) -> VerifiedFile:
         return digest_file(path)
@@ -48,7 +71,7 @@ class SnapshotService:
         if manifest is None:
             return None
         if manifest.availability != "AVAILABLE":
-            raise ValueError("The input snapshot has expired.")
+            raise SnapshotIntegrityError("The input snapshot has expired.")
         return str(manifest.id), str(manifest.sha256), int(manifest.size_bytes)
 
     @staticmethod

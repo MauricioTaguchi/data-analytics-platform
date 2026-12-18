@@ -157,6 +157,8 @@ export type ChartData = {
 
 export type Report = {
   id: number;
+  source_filename?: string | null;
+  dataset_version?: number | null;
   project_id: number;
   dataset_id: number;
   status: string;
@@ -587,7 +589,12 @@ export async function fetchChartData(chartId: number, signal?: AbortSignal) {
 }
 
 export async function listReports(projectId: number, signal?: AbortSignal) {
+  requirePositiveId(projectId, "Project ID");
   const response = await apiClient.get<Report[]>(`/reports/project/${projectId}`, { signal });
+  for (const report of response.data) {
+    requirePositiveId(report.id, "Report ID");
+    if (report.project_id !== projectId) throw new Error("The report list does not match the selected project.");
+  }
   return response.data;
 }
 
@@ -612,8 +619,10 @@ export async function downloadReport(reportId: number) {
   return response.data;
 }
 
-export async function deleteReport(reportId: number) {
-  await apiClient.delete(`/reports/${reportId}`);
+export async function deleteReport(reportId: number, projectId: number) {
+  requirePositiveId(reportId, "Report ID");
+  requirePositiveId(projectId, "Project ID");
+  await apiClient.delete(`/reports/${reportId}`, { params: { project_id: projectId } });
 }
 
 export function describeApiError(error: unknown) {

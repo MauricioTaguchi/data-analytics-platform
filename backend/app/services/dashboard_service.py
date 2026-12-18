@@ -11,6 +11,8 @@ from app.models.dashboard import Dashboard
 from app.models.dataset import Dataset
 from app.models.project import Project
 from app.services.dataset_service import DatasetService
+from app.services.typed_import import read_parquet
+from app.services.snapshot_service import SnapshotService
 from app.services.chart_cache import chart_cache
 from app.services.chart_filters import apply_filters, column_kind
 from app.services.chart_query import (
@@ -104,21 +106,27 @@ class DashboardService:
             owner_id,
         )
 
-        key = cls._cache_key(dataset, chart, owner_id)
-        if key and (cached := chart_cache.get(key)) is not None:
-            return cached
         path = Path(dataset.stored_path)
+        expected = SnapshotService.input_identity(db, dataset.id, path) if db is not None else None
         with query_gate.acquire():
+            identity = SnapshotService.verify_read(path, expected) if expected else None
+            key = cls._cache_key(dataset, chart, owner_id)
+            if key and (cached := chart_cache.get(key)) is not None:
+                if identity:
+                    SnapshotService.verify_unchanged(path, identity)
+                return cached
             if path.suffix.lower() == ".parquet":
                 DatasetService.preflight_binary_dataset(path)
                 result = query_parquet(path, chart)
                 if result is None:
                     columns = required_columns(chart, pq.read_schema(path).names)
-                    frame = pd.read_parquet(path, columns=columns)
+                    frame = read_parquet(path, columns=columns)
                     result = cls._build_pandas_chart(frame, chart)
             else:
                 frame = DatasetService.read_dataframe(path, getattr(dataset, "csv_options", None))
                 result = cls._build_pandas_chart(frame, chart)
+            if identity:
+                SnapshotService.verify_unchanged(path, identity)
         normalized: dict = json_value(result)
         if key:
             chart_cache.put(key, normalized)
@@ -225,9 +233,10 @@ class DashboardService:
         if agg == "sum" and pd.api.types.is_integer_dtype(df[chart.y_column].dtype):
             df = df.assign(**{chart.y_column: df[chart.y_column].astype(object)})
         grouped = df.groupby(chart.x_column, dropna=False)[chart.y_column].agg(agg)
-        grouped = cls._drop_nan_aggregates(grouped)
+        if chart.chart_type != "line":
+            grouped = cls._drop_nan_aggregates(grouped)
         total = len(grouped)
         grouped = grouped.head(100)
         labels = category_labels(grouped.index)
-        values = [v.item() if hasattr(v, "item") else v for v in grouped.tolist()]
+        values = [json_value(v) for v in grouped.tolist()]
         return metric_result(bounded_result(labels, values, total_count=total), chart, len(df), valid_count)

@@ -142,3 +142,17 @@ def test_cli_writes_evidence_before_returning_failure(tmp_path, monkeypatch, cap
     assert json.loads(output.read_text())["accepted"] is False
     printed = capsys.readouterr().out
     assert "WORKLOAD_SUMMARY" in printed and "WORKLOAD_ENVIRONMENT" in printed and "WORKLOAD_FAILURES" in printed
+
+
+def test_source_identity_survives_an_archive_without_git(monkeypatch, tmp_path):
+    from hashlib import sha256
+    from app.operations import benchmark
+
+    module = tmp_path / "backend" / "app" / "operations" / "benchmark.py"
+    module.parent.mkdir(parents=True)
+    module.write_bytes(b"# example")
+    monkeypatch.setattr(benchmark, "__file__", str(module))
+    assert benchmark._source_identity() == {
+        "base_commit": None, "working_tree_modified": None,
+        "application_source_sha256": sha256(b"app/operations/benchmark.py# example").hexdigest(),
+    }

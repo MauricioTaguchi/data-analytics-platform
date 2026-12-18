@@ -141,3 +141,36 @@ test("IBGE sectors use real workspace data, a reversible comparison filter and a
   await expect(study.getByRole("heading")).toBeFocused();
   await expect(table.locator("tbody tr")).toHaveCount(8);
 });
+
+test("an invalid CSV beyond the preview does not erase the previous undo stack", async ({ page }) => {
+  await page.goto("/?case=sales-replay");
+  await page.getByRole("button", { name: "Remove duplicate sale", exact: true }).click();
+  await expect(page.locator(".workspace-footer")).toContainText("4 preview rows");
+  await page.getByLabel("Upload dataset file").setInputFiles({
+    name: "invalid.csv", mimeType: "text/csv",
+    buffer: Buffer.from("price,tax\n" + "20,5\n".repeat(8) + "20,5,100\n"),
+  });
+  await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+  await expect(page.locator(".notice")).toContainText("CSV row 10 has 3 fields");
+  await expect(page.locator(".dataset-strip")).toContainText("sales-replay.csv");
+  await expect(page.locator(".workspace-footer")).toContainText("4 preview rows");
+  await page.getByRole("button", { name: "Undo last change", exact: true }).click();
+  await expect(page.locator(".workspace-footer")).toContainText("5 preview rows");
+});
+
+test("restoring a different source removes the chart until it is rebuilt", async ({ page }) => {
+  await page.goto("/?case=sales-replay");
+  await openSection(page, "Dashboards");
+  const build = page.getByRole("button", { name: "Build chart", exact: true });
+  const canvas = page.locator(".chart-canvas");
+  await build.click();
+  await expect(canvas).toContainText("5 source rows");
+  await page.getByRole("button", { name: "Use sample", exact: true }).click();
+  await expect(page.locator(".workspace-footer")).toContainText("6 preview rows");
+  await expect(canvas).toContainText("No chart yet");
+  await expect(canvas.getByRole("img")).toHaveCount(0);
+  await build.click();
+  await expect(canvas).toContainText("6 source rows");
+  await canvas.locator(".chart-values summary").click();
+  await expect(canvas.getByRole("row", { name: "Computers 5998", exact: true })).toBeVisible();
+});

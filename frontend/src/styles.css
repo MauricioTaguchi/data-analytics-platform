@@ -231,7 +231,7 @@ td { color: var(--muted); }
 .pie-legend i { width: 10px; height: 10px; border-radius: 3px; }
 .pie-legend span { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .pie-legend strong { color: var(--text); font-size: 11px; }
-.kpi-visual { min-height: 410px; display: grid; place-content: center; gap: 10px; text-align: center; }
+.kpi-visual { overflow-wrap: anywhere; min-height: 410px; display: grid; place-content: center; gap: 10px; text-align: center; }
 .kpi-visual span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
 .kpi-visual strong { color: var(--navy); font-size: clamp(42px, 8vw, 80px); }
 .chart-table { min-height: 410px; max-height: 450px; overflow: auto; }
@@ -255,7 +255,7 @@ td { color: var(--muted); }
 .report-cover p { color: var(--muted); line-height: 1.6; }
 .report-kpis { margin-top: auto; padding-top: 24px; border-top: 2px solid var(--text); display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .report-kpis div { display: grid; gap: 5px; }.report-kpis strong { color: var(--text); font-size: 18px; }.report-kpis span { color: var(--muted); font-size: 9px; text-transform: uppercase; }
-.report-list { padding: 8px 16px 16px; }
+.report-list { padding: 8px 16px 16px; overflow-wrap: anywhere; }
 .report-list > div:not(.empty-state) { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--border); }
 .report-list > div > div { display: grid; gap: 4px; }.report-list strong { font-size: 12px; }.report-list span { color: var(--muted); font-size: 10px; }
 .report-list .report-actions { display: flex; gap: 8px; }
